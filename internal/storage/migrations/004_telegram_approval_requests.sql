@@ -18,7 +18,7 @@ CREATE TABLE approval_requests (
     sealed_operation BLOB NOT NULL,
     encryption_key_id TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending'
-        CHECK(status IN ('pending', 'approved', 'rejected', 'expired')),
+        CHECK(status IN ('pending', 'approved', 'rejected', 'expired', 'cancelled')),
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     decided_at TEXT,
