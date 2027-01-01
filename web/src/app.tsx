@@ -169,7 +169,6 @@ function Login({
             onInput={(event) => setValue(event.currentTarget.value)}
             placeholder="Cole o conteúdo de api.token"
             autoComplete="off"
-            spellCheck={false}
             required
           />
           {error && <div class="form-error" role="alert">{error}</div>}
@@ -413,7 +412,7 @@ function App(): JSX.Element {
           </div>
           <div class="topbar-actions">
             <span class="connection-label"><span class="secure-dot" /> Conectado</span>
-            <button class="icon-button" type="button" title="Atualizar dados" onClick={refresh}>↻</button>
+            <button class="icon-button" type="button" title="Atualizar dados" onClick={() => refresh()}>↻</button>
             <button class="signout-button" type="button" onClick={logout}>Sair</button>
           <div class="avatar" title="Proprietário">P</div>
           </div>
@@ -610,7 +609,7 @@ function DocumentsPage({
   const [folder, setFolder] = useState("inbox");
   const [content, setContent] = useState("");
 
-  const submit = async (event: JSX.TargetedEvent<HTMLFormElement, SubmitEvent>) => {
+  const submit = async (event: Event) => {
     event.preventDefault();
     if (!title.trim()) return;
     const saved = await onCreate(title.trim(), folder.trim(), content);
@@ -687,7 +686,7 @@ function TasksPage({
     return task.status === "open" || task.status === "in_progress";
   });
 
-  const submit = async (event: JSX.TargetedEvent<HTMLFormElement, SubmitEvent>) => {
+  const submit = async (event: Event) => {
     event.preventDefault();
     if (!title.trim()) return;
     const saved = await onCreate(title.trim(), details.trim());
