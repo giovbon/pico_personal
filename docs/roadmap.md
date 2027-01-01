@@ -47,7 +47,7 @@
 - [x] Enforce policy before PicoClaw tool execution and filter sensitive tool outputs before model disclosure.
 - [x] Add Telegram approval flow with encrypted operation preview, owner authentication, decision proof, operation digest, expiry and one-use grant consumption.
 - [ ] Add credential reference/injection boundary.
-- [ ] Add audit views and redaction tests.
+- [x] Add a filtered owner-authenticated audit API with allowlisted metadata, sensitive-field redaction and tests.
 
 ## Milestone 5 — Web application
 

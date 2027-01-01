@@ -52,12 +52,15 @@ All endpoints require `Authorization: Bearer <token>`.
 | PUT | `/api/v1/tasks/{id}` | Update a task |
 | POST | `/api/v1/tasks/{id}/archive` | Archive a task |
 | GET | `/api/v1/search?q=...` | Lexical FTS5 search across normal documents, tasks and attachment metadata |
+| GET | `/api/v1/audit` | Paginated, filtered security audit metadata; sensitive fields are redacted |
 | GET | `/api/v1/daily-logs/{YYYY-MM-DD}` | Read a daily log |
 | POST | `/api/v1/daily-logs/{YYYY-MM-DD}/entries` | Append an entry using a caller-supplied idempotency ID |
 | POST | `/api/v1/attachments` | Upload multipart field `file`; optional `document_id` and `classification`; maximum 25 MiB |
 | GET | `/api/v1/attachments/{id}` | Download an attachment |
 
 Document JSON fields: `title`, `folder`, `content`, optional `classification` (`normal` or `sensitive`). Task fields: `title`, `details`, `status`, optional RFC 3339 `due_at` and optional `classification`. Daily log entry fields: `id` and `content`; the same ID/date pair is idempotent.
+
+The audit endpoint accepts optional `principal`, `action`, `resource_type`, `decision` (`allow`, `deny`, `approval`, `success`, `failure`), RFC 3339 `since`/`until`, `limit` (1–100) and `offset`. The response contains only allowlisted detail fields. Raw `details_json`, conversation IDs and turn IDs are never returned; resource IDs and destinations are omitted unless the audit detail explicitly records a `normal` classification. Free-text reasons and destinations pass through secret/identifier redaction, oversized detail/text fields are omitted or replaced with a redaction marker, and only opaque identifier values are accepted in detail fields. Reading the audit endpoint is itself recorded as a policy decision, so administrative queries appear in the audit trail. Explicit policy denials on `audit_log`/`local_read` block the endpoint even for an authenticated owner.
 
 ## Privacy and policy
 
