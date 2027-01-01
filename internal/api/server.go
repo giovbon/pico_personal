@@ -1044,15 +1044,18 @@ func safeAuditDetails(raw string) map[string]string {
 		if !ok || len(textValue) > 128 {
 			continue
 		}
-		sanitized := security.SanitizeText(textValue)
-		if sanitized.SecretRedacted || sanitized.Sensitive {
+		if key == "classification" {
+			if textValue != "normal" && textValue != "sensitive" && textValue != "secret" {
+				continue
+			}
+			result[key] = textValue
 			continue
 		}
-		if key == "classification" && sanitized.Text != "normal" &&
-			sanitized.Text != "sensitive" && sanitized.Text != "secret" {
+		identifier := safeAuditIdentifier(textValue)
+		if identifier == "" {
 			continue
 		}
-		result[key] = sanitized.Text
+		result[key] = identifier
 	}
 	if len(result) == 0 {
 		return nil
