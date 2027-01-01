@@ -6,7 +6,7 @@ import (
 )
 
 var (
-	credentialAssignmentPattern = regexp.MustCompile("(?i)\\b(api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret|authorization|token)\\s*([:=])\\s*(\\\"[^\\\"]*\\\"|'[^']*'|[^\\s,;]+)")
+	credentialAssignmentPattern = regexp.MustCompile("(?i)([\\\"']?)(api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret|authorization|token)([\\\"']?)\\s*([:=])\\s*(\\\"[^\\\"]*\\\"|'[^']*'|[^\\s,;]+)")
 	bearerTokenPattern = regexp.MustCompile("(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]{12,}")
 	openAITokenPattern = regexp.MustCompile("\\bsk-[A-Za-z0-9_-]{20,}\\b")
 	githubTokenPattern = regexp.MustCompile("\\bgh[pousr]_[A-Za-z0-9]{20,}\\b")
@@ -63,7 +63,7 @@ func RedactSecrets(input string) (string, bool) {
 
 	text = credentialAssignmentPattern.ReplaceAllStringFunc(text, func(match string) string {
 		parts := credentialAssignmentPattern.FindStringSubmatch(match)
-		if len(parts) != 4 {
+		if len(parts) != 6 {
 			return match
 		}
 		redacted = true
@@ -73,7 +73,7 @@ func RedactSecrets(input string) (string, bool) {
 		} else if strings.HasPrefix(parts[3], "'") {
 			value = "'[REDACTED]'"
 		}
-		return parts[1] + parts[2] + value
+		return parts[1] + parts[2] + parts[3] + parts[4] + value
 	})
 	return text, redacted
 }
