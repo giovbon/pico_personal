@@ -19,9 +19,10 @@
 
 ## Milestone 2 — Documents and tasks
 
-- [ ] Implement Markdown document CRUD in SQLite.
-- [ ] Implement attachment storage with checksum verification.
-- [ ] Implement task CRUD and daily log workflows.
+- [x] Implement Markdown document CRUD in SQLite, including soft deletion.
+- [x] Implement attachment storage with random storage keys and SHA-256 verification.
+- [x] Implement task CRUD, status transitions and archival.
+- [ ] Implement daily log workflows.
 - [ ] Add compatibility mappings for the supplied tools.yaml.
 - [ ] Add import/export for Markdown and attachments.
 - [ ] Make SilverBullet integration optional.
@@ -39,7 +40,8 @@
 ## Milestone 4 — Privacy and tools
 
 - [x] Implement the local AES-256-GCM keyring and master-key initialization.
-- [ ] Extend authenticated-encryption persistence services to documents, tasks and attachment metadata.
+- [x] Encrypt sensitive/secret document and task payloads at rest.
+- [x] Encrypt sensitive/secret attachment content and metadata at rest.
 - [x] Implement Policy Engine and one-operation expiring approval grants.
 - [x] Enforce policy before PicoClaw tool execution and filter sensitive tool outputs before model disclosure.
 - [x] Add Telegram approval flow with encrypted operation preview, owner authentication, decision proof, operation digest, expiry and one-use grant consumption.
