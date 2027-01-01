@@ -316,8 +316,8 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Title = strings.TrimSpace(input.Title)
-	if input.Title == "" || !validTaskStatus(input.Status, false) {
-		writeError(w, http.StatusBadRequest, "title and valid status are required")
+	if input.Title == "" {
+		writeError(w, http.StatusBadRequest, "title is required")
 		return
 	}
 	classification := currentClassification
@@ -763,9 +763,9 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 	if mediaErr != nil || contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	disposition, err := mime.FormatMediaType("attachment", map[string]string{"filename":record.FileName})
-	if err != nil {
-		disposition = `attachment`
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename":record.FileName})
+	if disposition == "" {
+		disposition = "attachment"
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", disposition)
