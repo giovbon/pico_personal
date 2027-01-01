@@ -6,7 +6,7 @@
 - [x] Define initial SQLite entities and privacy classifications.
 - [x] Create Go module and migration runner.
 - [x] Verify migrations and FTS5 behavior in CI.
-- [ ] Add configuration and structured logging.
+- [x] Centralize runtime configuration and add configurable structured text/JSON logging.
 
 ## Milestone 1 — Reliable capture
 

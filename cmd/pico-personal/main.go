@@ -5,16 +5,16 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/giovbon/pico_personal/internal/api"
+	"github.com/giovbon/pico_personal/internal/config"
 	"github.com/giovbon/pico_personal/internal/approval"
 	"github.com/giovbon/pico_personal/internal/capture"
 	"github.com/giovbon/pico_personal/internal/policy"
@@ -25,6 +25,12 @@ import (
 const version = "0.1.0-dev"
 
 func main() {
+	settings, loggingErr := config.Load()
+	if loggingErr != nil {
+		fmt.Fprintln(os.Stderr, "pico-personal:", loggingErr)
+		os.Exit(2)
+	}
+	slog.SetDefault(config.NewLogger(os.Stderr, settings.Logging))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {
@@ -111,7 +117,7 @@ func runHook(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("hook", flag.ContinueOnError)
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
-	keyID := flags.String("key-id", "local-v1", "master key identifier")
+	keyID := flags.String("key-id", defaultMasterKeyID(), "master key identifier")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -162,8 +168,8 @@ func runApprovals(ctx context.Context, args []string) error {
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
 	keyID := flags.String("key-id", "local-v1", "master key identifier")
-	botToken := flags.String("bot-token", os.Getenv("PICO_PERSONAL_TELEGRAM_APPROVAL_BOT_TOKEN"), "dedicated Telegram approval bot token")
-	ownerID := flags.String("owner-id", os.Getenv("PICO_PERSONAL_TELEGRAM_OWNER_ID"), "numeric Telegram owner user ID")
+	botToken := flags.String("bot-token", defaultTelegramApprovalBotToken(), "dedicated Telegram approval bot token")
+	ownerID := flags.String("owner-id", defaultTelegramOwnerID(), "numeric Telegram owner user ID")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -184,7 +190,7 @@ func runApprovals(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	logger := log.New(os.Stderr, "pico-personal approvals: ", log.LstdFlags|log.LUTC)
+	logger := slog.Default().With("component", "telegram_approvals")
 	return bot.Run(ctx, logger)
 }
 
@@ -193,7 +199,7 @@ func runAPI(ctx context.Context, args []string) error {
 		return errors.New("expected api command: serve")
 	}
 	flags := flag.NewFlagSet("api serve", flag.ContinueOnError)
-	listenAddress := flags.String("listen", "127.0.0.1:8787", "HTTP listen address (loopback by default)")
+	listenAddress := flags.String("listen", defaultAPIListenAddress(), "HTTP listen address (loopback by default)")
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
 	keyID := flags.String("key-id", "local-v1", "master key identifier")
@@ -219,7 +225,7 @@ func runAPI(ctx context.Context, args []string) error {
 		return fmt.Errorf("load API encryption key: %w", err)
 	}
 
-	token := os.Getenv("PICO_PERSONAL_API_TOKEN")
+	token := defaultAPIToken()
 	tokenCreated := false
 	if token == "" {
 		token, tokenCreated, err = api.LoadOrCreateToken(*tokenPath)
@@ -243,14 +249,14 @@ func runAPI(ctx context.Context, args []string) error {
 		IdleTimeout: 90 * time.Second,
 		MaxHeaderBytes: 1 << 20,
 	}
-	logger := log.New(os.Stderr, "pico-personal api: ", log.LstdFlags|log.LUTC)
+	logger := slog.Default().With("component", "api")
 	if tokenCreated {
-		logger.Printf("created owner-only bearer token at %s; read it locally to authorize API requests", *tokenPath)
+		logger.Info(fmt.Sprintf("created owner-only bearer token at %s; read it locally to authorize API requests", *tokenPath))
 	}
 	if *allowRemote {
-		logger.Printf("remote listener enabled at %s; TLS and access restrictions must be provided by a trusted reverse proxy", *listenAddress)
+		logger.Info(fmt.Sprintf("remote listener enabled at %s; TLS and access restrictions must be provided by a trusted reverse proxy", *listenAddress))
 	} else {
-		logger.Printf("listening on %s (loopback only)", *listenAddress)
+		logger.Info(fmt.Sprintf("listening on %s (loopback only)", *listenAddress))
 	}
 
 	listenErrors := make(chan error, 1)
@@ -309,64 +315,33 @@ func runSecurity(args []string) error {
 	return nil
 }
 
-func defaultAPITokenPath() string {
-	if configured := os.Getenv("PICO_PERSONAL_API_TOKEN_FILE"); configured != "" {
-		return configured
+func defaultAPIListenAddress() string { return currentConfig().APIListenAddress }
+
+func defaultAPIToken() string { return currentConfig().APIToken }
+func defaultTelegramApprovalBotToken() string { return currentConfig().TelegramApprovalBotToken }
+func defaultTelegramOwnerID() string { return currentConfig().TelegramOwnerID }
+func defaultMasterKeyID() string { return currentConfig().MasterKeyID }
+func defaultApprovalWait() time.Duration { return currentConfig().ApprovalWait }
+func defaultAPITokenPath() string { return currentConfig().APITokenFile }
+func defaultAttachmentPath() string { return currentConfig().AttachmentDir }
+func defaultMasterKeyPath() string { return currentConfig().MasterKeyPath }
+func currentConfig() config.Config {
+	cfg, err := config.Load()
+	if err == nil {
+		return cfg
 	}
-	if configHome := os.Getenv("XDG_CONFIG_HOME"); configHome != "" {
-		return filepath.Join(configHome, "pico-personal", "api.token")
+	return config.Config{
+		DatabasePath: config.DefaultDatabasePath(),
+		MasterKeyPath: config.DefaultMasterKeyPath(),
+		MasterKeyID: "local-v1",
+		AttachmentDir: config.DefaultAttachmentPath(),
+		APIListenAddress: "127.0.0.1:8787",
+		APITokenFile: config.DefaultAPITokenPath(),
+		ApprovalWait: 90 * time.Second,
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".", "config", "api.token")
-	}
-	return filepath.Join(home, ".config", "pico-personal", "api.token")
 }
 
-func defaultAttachmentPath() string {
-	if configured := os.Getenv("PICO_PERSONAL_ATTACHMENTS"); configured != "" {
-		return configured
-	}
-	if dataHome := os.Getenv("XDG_DATA_HOME"); dataHome != "" {
-		return filepath.Join(dataHome, "pico-personal", "attachments")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".", "data", "attachments")
-	}
-	return filepath.Join(home, ".local", "share", "pico-personal", "attachments")
-}
-
-func defaultMasterKeyPath() string {
-	if configured := os.Getenv("PICO_PERSONAL_KEY_FILE"); configured != "" {
-		return configured
-	}
-	if configHome := os.Getenv("XDG_CONFIG_HOME"); configHome != "" {
-		return filepath.Join(configHome, "pico-personal", "master.key")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".", "config", "master.key")
-	}
-	return filepath.Join(home, ".config", "pico-personal", "master.key")
-}
-
-func defaultDatabasePath() string {
-	if configured := os.Getenv("PICO_PERSONAL_DB"); configured != "" {
-		return configured
-	}
-
-	if dataHome := os.Getenv("XDG_DATA_HOME"); dataHome != "" {
-		return filepath.Join(dataHome, "pico-personal", "personal.db")
-	}
-
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".", "data", "personal.db")
-	}
-	return filepath.Join(home, ".local", "share", "pico-personal", "personal.db")
-}
-
+func defaultDatabasePath() string { return currentConfig().DatabasePath }
 func printUsage() {
 	fmt.Println(`PicoPersonal
 
