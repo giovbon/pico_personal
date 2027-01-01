@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -150,7 +151,7 @@ func (e *Engine) Evaluate(ctx context.Context, request Request) (Decision, error
 	matched := make([]ruleCandidate, 0, len(rules))
 	for _, rule := range rules {
 		var conditions RuleConditions
-		if err := json.Unmarshal([]byte(rule.ConditionsJSON), &conditions); err != nil {
+		if err := decodeStrictJSON([]byte(rule.ConditionsJSON), &conditions); err != nil {
 			return Decision{}, fmt.Errorf("policy %q has invalid conditions: %w", rule.ID, err)
 		}
 		if !conditionsMatch(conditions, request) {
@@ -197,7 +198,10 @@ func (e *Engine) Evaluate(ctx context.Context, request Request) (Decision, error
 		case EffectDeny:
 			decision.Reason = "an explicit deny policy matched this request"
 		case EffectApproval:
-			decision = e.tryScopedGrant(ctx, request, at, selected.ID)
+			decision, err = e.tryScopedGrant(ctx, request, at, selected.ID)
+			if err != nil {
+				return Decision{}, err
+			}
 		default:
 			return Decision{}, fmt.Errorf("policy %q has invalid effect %q", selected.ID, selected.Effect)
 		}
@@ -246,39 +250,42 @@ func (e *Engine) defaultDecision(request Request) Decision {
 	}
 }
 
-func (e *Engine) tryScopedGrant(ctx context.Context, request Request, at time.Time, policyID string) Decision {
+func (e *Engine) tryScopedGrant(ctx context.Context, request Request, at time.Time, policyID string) (Decision, error) {
 	base := Decision{
 		Effect: EffectApproval, RequiresApproval: true, PolicyID: policyID,
 		Reason: "a scoped owner approval is required",
 	}
 	if request.OperationDigest == "" {
-		return base
+		return base, nil
 	}
 	grants, err := e.store.ListApplicableApprovalGrants(
 		ctx, request.Principal, request.OperationDigest,
 		request.ConversationID, request.TurnID, at,
 	)
 	if err != nil {
-		return base
+		return Decision{}, err
 	}
 	for _, grant := range grants {
 		var scope GrantScope
-		if err := json.Unmarshal([]byte(grant.ScopeJSON), &scope); err != nil {
-			continue
+		if err := decodeStrictJSON([]byte(grant.ScopeJSON), &scope); err != nil {
+			return Decision{}, fmt.Errorf("approval grant %q has invalid scope: %w", grant.ID, err)
 		}
 		if !grantScopeMatches(scope, request) {
 			continue
 		}
 		consumed, err := e.store.ConsumeApprovalGrant(ctx, grant.ID, request.Principal, at)
-		if err != nil || !consumed {
+		if err != nil {
+			return Decision{}, err
+		}
+		if !consumed {
 			continue
 		}
 		return Decision{
 			Effect: EffectAllow, Allowed: true, PolicyID: policyID,
 			GrantID: grant.ID, Reason: "a matching one-time approval grant was consumed",
-		}
+		}, nil
 	}
-	return base
+	return base, nil
 }
 
 // IssueGrant creates a short-lived, one-operation grant. Standing permissions
@@ -406,7 +413,7 @@ func (e *Engine) auditGrant(ctx context.Context, id string, input GrantRequest, 
 	}
 	return e.store.AppendAuditEntry(ctx, storage.AuditEntry{
 		ID: auditID, Principal: input.IssuedBy, Action: "approval_grant_issue",
-		ResourceType: input.Scope.ResourceType, ResourceID: input.Scope.ResourceID,
+		ResourceType: input.Scope.ResourceType,
 		Decision: "success", OperationDigest: input.OperationDigest,
 		ConversationID: input.ConversationID, TurnID: input.TurnID,
 		DetailsJSON: string(details), CreatedAt: at,
@@ -499,6 +506,18 @@ func grantScopeMatches(scope GrantScope, request Request) bool {
 		(scope.Destination == "" || scope.Destination == request.Destination) &&
 		(scope.Purpose == "" || scope.Purpose == request.Purpose) &&
 		(scope.Tool == "" || scope.Tool == request.Tool)
+}
+
+func decodeStrictJSON(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if decoder.More() {
+		return errors.New("unexpected trailing JSON value")
+	}
+	return nil
 }
 
 func randomID(prefix string) (string, error) {
