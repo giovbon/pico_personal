@@ -2,11 +2,10 @@ package capture
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/giovbon/pico_personal/internal/storage"
 )
 
 func TestRuntimeEventPersistenceFailureIsEncryptedAndReplayed(t *testing.T) {
@@ -120,4 +119,27 @@ func TestAfterToolPersistenceFailureIsQueuedAndReplayed(t *testing.T) {
 		t.Fatalf("count replayed tool runs: %v",err)
 	}
 	if count!=1{t.Fatalf("replayed tool run count = %d, want 1",count)}
+}
+
+func TestMalformedQueuedRuntimeEventBecomesTerminal(t *testing.T) {
+	recorder, _, keyring, _ := newTestRecorder(t)
+	ctx:=context.Background()
+	if err:=recorder.db.SaveCaptureFailure(ctx,storage.CaptureFailureInput{
+		ID:"cap_invalid_payload",EventKind:"runtime_event",
+		Payload:[]byte("not-json"),
+		LastErrorCode:"runtime_event_persist_failed",
+		NextAttemptAt:time.Now().UTC().Add(-time.Second),
+	},keyring);err!=nil{
+		t.Fatalf("SaveCaptureFailure() error = %v",err)
+	}
+	result,err:=recorder.RetryPendingCaptureFailures(ctx,10,5)
+	if err!=nil{t.Fatalf("RetryPendingCaptureFailures() error = %v",err)}
+	if result.Claimed!=1 || result.Failed!=1 || result.Rescheduled!=0{
+		t.Fatalf("malformed capture retry result = %+v",result)
+	}
+	health,err:=recorder.db.CaptureHealth(ctx)
+	if err!=nil{t.Fatalf("CaptureHealth() error = %v",err)}
+	if health.Pending!=0 || health.Failed!=1{
+		t.Fatalf("malformed payload was not terminal: %+v",health)
+	}
 }
