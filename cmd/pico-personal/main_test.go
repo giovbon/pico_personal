@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -160,6 +161,9 @@ func TestCredentialSetImportsFromEnvironmentAndEncryptsValue(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("runCredentialSet() error = %v", err)
+	}
+	if _, ok := os.LookupEnv("PICO_IMPORT_CALENDAR_TOKEN"); ok {
+		t.Fatal("temporary credential import environment variable was not cleared")
 	}
 
 	db, err := storage.Open(context.Background(), dbPath)
