@@ -54,7 +54,7 @@ Descriptions are not enforcement. High-impact actions must pass through a backen
 - Gmail send requires owner confirmation by default.
 - Calendar create/update/delete follows configurable confirmation rules.
 - Filesystem deletion is restricted to managed paths and should use reversible trash before permanent deletion.
-- Secrets are injected into tools without entering LLM-visible arguments or general logs.
+- Secrets are injected into tools without entering LLM-visible arguments or general logs. For stdio MCP servers, use the encrypted `pico-personal credentials exec-mcp` wrapper described in [MCP credential references](credentials.md); do not inject secrets in `before_tool` because that stage runs before owner approval.
 - Tool execution records include approval state and an external reference when available.
 
 ## Compatibility strategy
