@@ -4,8 +4,8 @@
 
 - [x] Define product scope and core architecture.
 - [x] Define initial SQLite entities and privacy classifications.
-- [ ] Create Go module and migration runner.
-- [ ] Verify migrations and FTS5 behavior in CI.
+- [x] Create Go module and migration runner.
+- [x] Verify migrations and FTS5 behavior in CI.
 - [ ] Add configuration and structured logging.
 
 ## Milestone 1 — Reliable capture
