@@ -42,9 +42,12 @@ The initial CLI provides database migration/status and local master-key initiali
 go run ./cmd/pico-personal db migrate
 go run ./cmd/pico-personal db status
 go run ./cmd/pico-personal security init-key
+go run ./cmd/pico-personal hook
 ```
 
 The default database location is under the user's local application data directory. Set `PICO_PERSONAL_DB` to override it. The master key is stored outside SQLite under the user's configuration directory; set `PICO_PERSONAL_KEY_FILE` to override that path. Back up the key securely: encrypted records cannot be recovered without it. The key file and its parent directory must not be readable by group/others on Unix-like systems.
+
+The `hook` command runs the PicoClaw stdio process-hook adapter. It applies database migrations on startup and loads the local master key. Configure it in PicoClaw's existing hook settings as documented in [PicoClaw integration](docs/architecture/integrations.md).
 
 ## Documentation
 
