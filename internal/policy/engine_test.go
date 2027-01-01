@@ -285,7 +285,7 @@ func TestScopedGrantIsOperationBoundAndSingleUse(t *testing.T) {
 }
 
 func TestExpiredAndRevokedGrantsCannotAuthorize(t *testing.T) {
-	engine, db, base := newTestEngine(t)
+	engine, _, base := newTestEngine(t)
 	ctx := context.Background()
 	digest := ComputeOperationDigest([]byte("operation-one"))
 	request := Request{
