@@ -29,7 +29,7 @@ The storage layer now also provides:
 - omission of encrypted personal content from plaintext FTS indexes;
 - versioned ZIP import/export for Markdown documents and attachments, with checksum validation and explicit sensitive-data opt-in (sensitive content is plaintext inside that ZIP and must be stored securely; secret records are always excluded).
 
-The authenticated local HTTP API now exposes documents, tasks, lexical search, daily logs, attachments and a filtered, redacted audit view. An embedded Preact web console provides an initial dashboard, document/task views, search and audit. The Preact web UI, local embedding generation, hybrid search/context assembly, backup/restore controls and live Telegram test remain unfinished. The current FTS search is lexical, not semantic.
+The initial Preact console is now available for overview, documents, tasks, lexical search and audit. Memory/history views, configuration management, full document editing, attachment management, semantic search, database administration and backup/restore remain unfinished.
 
 ## Architecture at a glance
 
