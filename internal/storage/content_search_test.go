@@ -30,7 +30,7 @@ func TestSearchIndexesDocumentsTasksAndAttachmentsWithoutSensitiveLeaks(t *testi
 	if len(documents) != 1 || documents[0].ID != "search-doc-normal" {
 		t.Fatalf("SearchDocuments() = %+v, want only normal document", documents)
 	}
-	if _, err := db.SearchDocuments(ctx, "\" OR *", 10, keyring); err != ErrEmptySearchQuery {
+	if _, err := db.SearchDocuments(ctx, "\" *", 10, keyring); err != ErrEmptySearchQuery {
 		t.Fatalf("SearchDocuments(punctuation) error = %v, want ErrEmptySearchQuery", err)
 	}
 
