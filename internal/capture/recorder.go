@@ -222,7 +222,7 @@ func (r *Recorder) RecordAfterTool(ctx context.Context, payload afterToolPayload
 	}
 	if payload.Result != nil && payload.Result.Async {
 		// An async result is only the acknowledgement that work was queued.
-		// Keep the tool run open; a completion event can close it later.
+		// Keep the tool run open; completion-update correlation is a later step.
 		finishedAt = time.Time{}
 	}
 	identity := strings.Join([]string{
