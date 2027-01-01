@@ -112,7 +112,7 @@ func TestTokenFileIsGeneratedWithOwnerOnlyPermissions(t *testing.T) {
 }
 
 func TestDocumentsTasksAndPolicyProtectedSecretRecords(t *testing.T) {
-	service, db, keyring := newAPITestServer(t)
+	service, db, _ := newAPITestServer(t)
 	handler := service.Handler()
 
 	createDocument := apiRequest(handler, http.MethodPost, "/api/v1/documents",
