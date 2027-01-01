@@ -118,7 +118,7 @@ func (m *Manager) Authorize(ctx context.Context, request policy.Request, operati
 	case "expired", "cancelled":
 		return false, "owner approval was not received before the request expired", nil
 	case "approved":
-		if err := m.verifyDecisionProof(decisionRecord); err != nil {
+		if err := m.verifyDecisionProof(decisionRecord, request.OperationDigest); err != nil {
 			return false, "Telegram approval proof is invalid; operation blocked", err
 		}
 		return m.issueAndConsumeGrant(ctx, request)
@@ -159,14 +159,15 @@ func (m *Manager) waitForDecision(ctx context.Context, requestID string, expires
 	}
 }
 
-func (m *Manager) verifyDecisionProof(record storage.ApprovalRequestRecord) error {
+func (m *Manager) verifyDecisionProof(record storage.ApprovalRequestRecord, expectedDigest string) error {
 	if record.Status != "approved" || record.DecidedBy != "telegram_owner" ||
-		record.DecidedAt == nil || record.DecisionProof == "" {
+		record.DecidedAt == nil || record.DecisionProof == "" ||
+		record.OperationDigest != expectedDigest {
 		return errors.New("approval decision metadata is incomplete or untrusted")
 	}
 	expected, err := m.keyring.Token(
 		"approval-decision:"+record.ID,
-		approvalDecisionMaterial(record.Status, record.DecidedBy, *record.DecidedAt),
+		approvalDecisionMaterial(record.Status, record.DecidedBy, record.OperationDigest, *record.DecidedAt),
 	)
 	if err != nil {
 		return fmt.Errorf("compute Telegram approval proof: %w", err)
@@ -177,8 +178,8 @@ func (m *Manager) verifyDecisionProof(record storage.ApprovalRequestRecord) erro
 	return nil
 }
 
-func approvalDecisionMaterial(status, decidedBy string, at time.Time) string {
-	return status + "|" + decidedBy + "|" + at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00")
+func approvalDecisionMaterial(status, decidedBy, operationDigest string, at time.Time) string {
+	return status + "|" + decidedBy + "|" + operationDigest + "|" + at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00")
 }
 
 func (m *Manager) issueAndConsumeGrant(ctx context.Context, request policy.Request) (bool, string, error) {
