@@ -6,12 +6,15 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
 	"time"
 
+	"github.com/giovbon/pico_personal/internal/api"
 	"github.com/giovbon/pico_personal/internal/approval"
 	"github.com/giovbon/pico_personal/internal/capture"
 	"github.com/giovbon/pico_personal/internal/policy"
@@ -48,6 +51,8 @@ func run(ctx context.Context, args []string) error {
 		return runHook(ctx, args[1:])
 	case "approvals":
 		return runApprovals(ctx, args[1:])
+	case "api":
+		return runAPI(ctx, args[1:])
 	case "help", "-h", "--help":
 		printUsage()
 		return nil
@@ -183,6 +188,107 @@ func runApprovals(ctx context.Context, args []string) error {
 	return bot.Run(ctx, logger)
 }
 
+func runAPI(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "serve" {
+		return errors.New("expected api command: serve")
+	}
+	flags := flag.NewFlagSet("api serve", flag.ContinueOnError)
+	listenAddress := flags.String("listen", "127.0.0.1:8787", "HTTP listen address (loopback by default)")
+	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
+	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
+	keyID := flags.String("key-id", "local-v1", "master key identifier")
+	tokenPath := flags.String("token-file", defaultAPITokenPath(), "owner-only API bearer token file")
+	allowRemote := flags.Bool("allow-remote", false, "allow a non-loopback listener; place it behind TLS and a trusted proxy")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	if err := validateAPIListenAddress(*listenAddress, *allowRemote); err != nil {
+		return err
+	}
+
+	db, err := storage.Open(ctx, *dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.Migrate(ctx); err != nil {
+		return fmt.Errorf("prepare API database: %w", err)
+	}
+	keyring, err := security.LoadOrCreate(*keyPath, *keyID)
+	if err != nil {
+		return fmt.Errorf("load API encryption key: %w", err)
+	}
+
+	token := os.Getenv("PICO_PERSONAL_API_TOKEN")
+	tokenCreated := false
+	if token == "" {
+		token, tokenCreated, err = api.LoadOrCreateToken(*tokenPath)
+		if err != nil {
+			return err
+		}
+	} else if err := api.ValidateToken(token); err != nil {
+		return fmt.Errorf("validate PICO_PERSONAL_API_TOKEN: %w", err)
+	}
+
+	service, err := api.NewServer(db, keyring, defaultAttachmentPath(), token)
+	if err != nil {
+		return fmt.Errorf("initialize authenticated API: %w", err)
+	}
+	httpServer := &http.Server{
+		Addr: *listenAddress,
+		Handler: service.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 30 * time.Second,
+		WriteTimeout: 60 * time.Second,
+		IdleTimeout: 90 * time.Second,
+		MaxHeaderBytes: 1 << 20,
+	}
+	logger := log.New(os.Stderr, "pico-personal api: ", log.LstdFlags|log.LUTC)
+	if tokenCreated {
+		logger.Printf("created owner-only bearer token at %s; read it locally to authorize API requests", *tokenPath)
+	}
+	if *allowRemote {
+		logger.Printf("remote listener enabled at %s; TLS and access restrictions must be provided by a trusted reverse proxy", *listenAddress)
+	} else {
+		logger.Printf("listening on %s (loopback only)", *listenAddress)
+	}
+
+	listenErrors := make(chan error, 1)
+	go func() {
+		listenErrors <- httpServer.ListenAndServe()
+	}()
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			_ = httpServer.Close()
+			return fmt.Errorf("shut down API server: %w", err)
+		}
+		return nil
+	case err := <-listenErrors:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("serve authenticated API: %w", err)
+	}
+}
+
+func validateAPIListenAddress(address string, allowRemote bool) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("invalid API listen address: %w", err)
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return errors.New("API listen host must be an explicit IP address")
+	}
+	if !ip.IsLoopback() && !allowRemote {
+		return errors.New("non-loopback API listeners require --allow-remote and a trusted TLS reverse proxy")
+	}
+	return nil
+}
+
 func runSecurity(args []string) error {
 	if len(args) == 0 || args[0] != "init-key" {
 		return errors.New("expected security command: init-key")
@@ -201,6 +307,34 @@ func runSecurity(args []string) error {
 	}
 	fmt.Printf("Master key ready: %s (key ID: %s). Back up this file securely; losing it makes encrypted records unrecoverable.\n", *path, ring.KeyID())
 	return nil
+}
+
+func defaultAPITokenPath() string {
+	if configured := os.Getenv("PICO_PERSONAL_API_TOKEN_FILE"); configured != "" {
+		return configured
+	}
+	if configHome := os.Getenv("XDG_CONFIG_HOME"); configHome != "" {
+		return filepath.Join(configHome, "pico-personal", "api.token")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(".", "config", "api.token")
+	}
+	return filepath.Join(home, ".config", "pico-personal", "api.token")
+}
+
+func defaultAttachmentPath() string {
+	if configured := os.Getenv("PICO_PERSONAL_ATTACHMENTS"); configured != "" {
+		return configured
+	}
+	if dataHome := os.Getenv("XDG_DATA_HOME"); dataHome != "" {
+		return filepath.Join(dataHome, "pico-personal", "attachments")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(".", "data", "attachments")
+	}
+	return filepath.Join(home, ".local", "share", "pico-personal", "attachments")
 }
 
 func defaultMasterKeyPath() string {
@@ -243,6 +377,7 @@ Usage:
   pico-personal security init-key [--path PATH] [--key-id ID]
   pico-personal hook [--db PATH] [--key-file PATH] [--key-id ID]
   pico-personal approvals serve [--db PATH] [--key-file PATH] [--key-id ID] [--bot-token TOKEN] [--owner-id ID]
+  pico-personal api serve [--listen 127.0.0.1:8787] [--db PATH] [--key-file PATH] [--token-file PATH] [--allow-remote]
 
 Environment:
   PICO_PERSONAL_DB   SQLite database path
@@ -251,5 +386,8 @@ Environment:
   XDG_CONFIG_HOME    Base directory for configuration
   PICO_PERSONAL_APPROVAL_WAIT Maximum hook wait (default 90s)
   PICO_PERSONAL_TELEGRAM_APPROVAL_BOT_TOKEN Dedicated Telegram approval bot token
-  PICO_PERSONAL_TELEGRAM_OWNER_ID Numeric Telegram owner user ID`)
+  PICO_PERSONAL_TELEGRAM_OWNER_ID Numeric Telegram owner user ID
+  PICO_PERSONAL_API_TOKEN  Optional 256-bit base64url API bearer token
+  PICO_PERSONAL_API_TOKEN_FILE API token file path
+  PICO_PERSONAL_ATTACHMENTS  Attachment storage directory`)
 }
