@@ -106,7 +106,9 @@ type afterToolPayload struct {
 	Meta      hookMeta         `json:"meta"`
 	Context   *hookContext     `json:"context"`
 	Tool      string           `json:"tool"`
+	Name      string           `json:"name"`
 	Arguments map[string]any   `json:"arguments"`
+	Args      map[string]any   `json:"args"`
 	Result    *hookToolResult  `json:"result"`
 	Duration  time.Duration    `json:"duration"`
 }
