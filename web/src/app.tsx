@@ -271,8 +271,8 @@ function App(): JSX.Element {
     (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
   ).slice(0, 5);
 
-  const refresh = () => {
-    setNotice("");
+  const refresh = (clearNotice = true) => {
+    if (clearNotice) setNotice("");
     setRefreshKey((current) => current + 1);
   };
 
@@ -285,7 +285,7 @@ function App(): JSX.Element {
         body: JSON.stringify({ title, folder, content, classification: "normal" }),
       });
       setNotice("Documento criado.");
-      refresh();
+      refresh(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível criar o documento.");
     } finally {
@@ -302,7 +302,7 @@ function App(): JSX.Element {
         body: JSON.stringify({ title, details, status: "open", classification: "normal" }),
       });
       setNotice("Tarefa criada.");
-      refresh();
+      refresh(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível criar a tarefa.");
     } finally {
@@ -324,7 +324,7 @@ function App(): JSX.Element {
         }),
       });
       setNotice("Tarefa concluída.");
-      refresh();
+      refresh(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível atualizar a tarefa.");
     } finally {
