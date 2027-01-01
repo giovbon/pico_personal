@@ -10,11 +10,11 @@
 
 ## Milestone 1 — Reliable capture
 
-- [ ] Implement PicoClaw process-hook adapter.
-- [ ] Correlate events using session key, turn ID and iteration.
-- [ ] Capture messages, runtime turn boundaries, tool calls and results.
-- [ ] Add idempotency and replay tests.
-- [ ] Add redaction and classification before persistence.
+- [x] Implement PicoClaw process-hook adapter.
+- [x] Correlate events using session key, turn ID and iteration.
+- [x] Capture messages, runtime turn boundaries, tool calls and results.
+- [x] Add idempotency and replay tests.
+- [x] Add redaction and classification before persistence.
 - [ ] Provide capture health and retry visibility.
 
 ## Milestone 2 — Documents and tasks
