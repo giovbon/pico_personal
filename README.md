@@ -2,7 +2,7 @@
 
 PicoPersonal is a self-hosted personal agent built around persistent, temporal and searchable memory. It uses PicoClaw as its agent runtime, Telegram as the primary interaction channel, and a local Go service as the owner of personal data, memory retrieval and privacy policies.
 
-The web application is both the administration console and the user's knowledge workspace. SilverBullet is optional, not a required dependency.
+The web application is intended to become both the administration console and the user's knowledge workspace. SilverBullet is optional, not a required dependency.
 
 ## Product principles
 
@@ -16,15 +16,26 @@ The web application is both the administration console and the user's knowledge 
 
 ## Current implementation status
 
-The repository is being bootstrapped. The first milestone establishes the Go module, SQLite schema and migration mechanism. PicoClaw integration, the Telegram workflow, memory extraction, the web interface and encryption services are subsequent implementation milestones.
+The repository has a working Go/SQLite foundation, versioned migrations, FTS5 indexes, PicoClaw process-hook capture, memory lifecycle services, a local AES-256-GCM keyring, policy enforcement and a Telegram approval service. The Telegram approval flow has automated tests, but still requires a real bot configuration and end-to-end owner test.
+
+The storage layer now also provides:
+- Markdown document create/read/update/list and soft-delete operations;
+- task create/read/update/list and archival operations;
+- attachment storage outside SQLite using generated opaque storage keys;
+- SHA-256 and size verification when attachment content is read;
+- encryption of sensitive/secret document and task payloads, attachment binaries and attachment metadata;
+- omission of encrypted personal content from the plaintext FTS indexes.
+
+The web UI, HTTP API, embedding generation, hybrid search/context assembly, import/export, daily logs, backup/restore controls and live Telegram test remain unfinished.
 
 ## Architecture at a glance
 
 - **PicoClaw:** agent runtime, Telegram channel, model providers and tool execution.
 - **PicoPersonal Core:** persistence, memory lifecycle, search, document management, policy evaluation and audit.
 - **SQLite:** conversations, interaction events, tool runs, memories, documents, tasks, access policies and audit records.
+- **Attachments:** binary files stored in an application-managed directory; SQLite holds opaque storage keys and integrity metadata.
 - **Local search:** SQLite FTS5 plus locally generated embeddings. FP16 is a candidate storage format and must be validated against FP32 retrieval quality before becoming the default.
-- **Web application:** Go HTTP API with a Preact + TypeScript frontend, reusing appropriate PicoClaw WebUI backend/runtime capabilities while avoiding a mandatory React frontend.
+- **Web application:** planned Go HTTP API with a Preact + TypeScript frontend, reusing appropriate PicoClaw WebUI backend/runtime capabilities while avoiding a mandatory React frontend.
 - **Integrations:** existing MCP servers and tools remain external services. PicoPersonal adds controlled access and event capture rather than reimplementing them.
 
 ## Data categories
@@ -36,18 +47,21 @@ The repository is being bootstrapped. The first milestone establishes the Go mod
 
 ## Initial commands
 
-The initial CLI provides database migration/status and local master-key initialization:
+The current CLI provides database migration/status, local master-key initialization, the PicoClaw process hook and the Telegram approval bot:
 
 ```sh
 go run ./cmd/pico-personal db migrate
 go run ./cmd/pico-personal db status
 go run ./cmd/pico-personal security init-key
 go run ./cmd/pico-personal hook
+go run ./cmd/pico-personal approvals serve
 ```
 
 The default database location is under the user's local application data directory. Set `PICO_PERSONAL_DB` to override it. The master key is stored outside SQLite under the user's configuration directory; set `PICO_PERSONAL_KEY_FILE` to override that path. Back up the key securely: encrypted records cannot be recovered without it. The key file and its parent directory must not be readable by group/others on Unix-like systems.
 
 The `hook` command runs the PicoClaw stdio process-hook adapter. It applies database migrations on startup and loads the local master key. Configure it in PicoClaw's existing hook settings as documented in [PicoClaw integration](docs/architecture/integrations.md).
+
+Document/task/attachment storage is currently a Go storage service layer; it is not yet exposed through an HTTP API or user interface.
 
 ## Documentation
 
