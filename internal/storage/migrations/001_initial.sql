@@ -5,12 +5,22 @@
 CREATE TABLE conversations (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL,
-    external_chat_id TEXT,
-    external_thread_id TEXT,
+    external_chat_ref TEXT NOT NULL,
+    external_thread_ref TEXT,
     title TEXT,
+    classification TEXT NOT NULL DEFAULT 'normal'
+        CHECK(classification IN ('normal', 'sensitive')),
+    sealed_metadata BLOB,
+    encryption_key_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    UNIQUE(channel, external_chat_id, external_thread_id)
+    CHECK(
+        (classification = 'normal' AND sealed_metadata IS NULL AND encryption_key_id IS NULL)
+        OR
+        (classification = 'sensitive' AND title IS NULL
+            AND sealed_metadata IS NOT NULL AND encryption_key_id IS NOT NULL)
+    ),
+    UNIQUE(channel, external_chat_ref, external_thread_ref)
 );
 
 CREATE INDEX conversations_updated_at_idx ON conversations(updated_at DESC);
@@ -155,6 +165,23 @@ CREATE TABLE memory_embeddings (
 CREATE INDEX memory_embeddings_model_idx
     ON memory_embeddings(model_id, model_version, dimensions, vector_format);
 
+-- Sensitive embeddings are not generated in the initial version. A vector can
+-- leak semantic information even when the corresponding text is encrypted.
+CREATE TRIGGER memory_embeddings_require_normal
+BEFORE INSERT ON memory_embeddings
+WHEN (SELECT classification FROM memories WHERE id = NEW.memory_id) <> 'normal'
+BEGIN
+    SELECT RAISE(ABORT, 'embeddings are only allowed for normal memories');
+END;
+
+CREATE TRIGGER memory_embeddings_protect_update
+BEFORE UPDATE OF classification ON memories
+WHEN NEW.classification <> 'normal'
+    AND EXISTS (SELECT 1 FROM memory_embeddings WHERE memory_id = OLD.id)
+BEGIN
+    SELECT RAISE(ABORT, 'delete memory embeddings before changing classification');
+END;
+
 CREATE TABLE documents (
     id TEXT PRIMARY KEY,
     title TEXT,
@@ -196,6 +223,7 @@ CREATE TABLE attachments (
     media_type TEXT,
     size_bytes INTEGER NOT NULL CHECK(size_bytes >= 0),
     sha256 TEXT NOT NULL,
+    content_encrypted INTEGER NOT NULL DEFAULT 0 CHECK(content_encrypted IN (0, 1)),
     classification TEXT NOT NULL DEFAULT 'normal'
         CHECK(classification IN ('normal', 'sensitive', 'secret')),
     agent_access TEXT NOT NULL DEFAULT 'allow'
@@ -210,7 +238,8 @@ CREATE TABLE attachments (
             AND original_name IS NULL
             AND media_type IS NULL
             AND sealed_metadata IS NOT NULL
-            AND encryption_key_id IS NOT NULL)
+            AND encryption_key_id IS NOT NULL
+            AND content_encrypted = 1)
     ),
     CHECK(classification <> 'secret' OR agent_access = 'deny')
 );
