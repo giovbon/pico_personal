@@ -143,8 +143,9 @@ func (db *DB) ClaimDueCaptureFailures(ctx context.Context, now time.Time, lease 
 		return nil, fmt.Errorf("close due capture failures: %w", err)
 	}
 	leaseUntil := now.UTC().Add(lease).Format(time.RFC3339Nano)
+	leased := make([]encryptedRow, 0, len(encrypted))
 	for _, item := range encrypted {
-		_, err := tx.ExecContext(ctx,
+		updated, err := tx.ExecContext(ctx,
 			"UPDATE capture_failures SET status='retrying',attempts=attempts+1,lease_until=?,updated_at=? "+
 				"WHERE id=? AND ((status='pending' AND next_attempt_at<=?) OR (status='retrying' AND lease_until<=?))",
 			leaseUntil, now.UTC().Format(time.RFC3339Nano), item.id,
@@ -152,13 +153,20 @@ func (db *DB) ClaimDueCaptureFailures(ctx context.Context, now time.Time, lease 
 		if err != nil {
 			return nil, fmt.Errorf("lease capture failure: %w", err)
 		}
+		affected, err := updated.RowsAffected()
+		if err != nil {
+			return nil, fmt.Errorf("check capture failure lease: %w", err)
+		}
+		if affected == 1 {
+			leased = append(leased, item)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit capture retry claim: %w", err)
 	}
 
-	claimed := make([]CaptureFailure, 0, len(encrypted))
-	for _, item := range encrypted {
+	claimed := make([]CaptureFailure, 0, len(leased))
+	for _, item := range leased {
 		aad, err := security.AssociatedData("capture_failures", item.id)
 		if err != nil {
 			_ = db.FinishCaptureFailure(ctx,item.id,false,"payload_unavailable",now,1)
@@ -166,7 +174,7 @@ func (db *DB) ClaimDueCaptureFailures(ctx context.Context, now time.Time, lease 
 		}
 		plain, err := keyring.Decrypt(item.keyID,item.sealed,aad)
 		if err != nil {
-			_ = db.FinishCaptureFailure(ctx,item.id,false,"payload_unavailable",now,0)
+			_ = db.FinishCaptureFailure(ctx,item.id,false,"payload_unavailable",now,1)
 			continue
 		}
 		createdAt, err := parseStoredTime(item.createdAt)
@@ -176,7 +184,7 @@ func (db *DB) ClaimDueCaptureFailures(ctx context.Context, now time.Time, lease 
 		}
 		nextAttempt, err := parseStoredTime(item.nextAttempt)
 		if err != nil {
-			_ = db.FinishCaptureFailure(ctx,item.id,false,"metadata_unavailable",now,0)
+			_ = db.FinishCaptureFailure(ctx,item.id,false,"metadata_unavailable",now,1)
 			continue
 		}
 		claimed = append(claimed,CaptureFailure{
