@@ -625,6 +625,65 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+func (s *Server) listAuditEntries(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	limit, offset := 50, 0
+	if raw := query.Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 100 {
+			writeError(w, http.StatusBadRequest, "limit must be between 1 and 100")
+			return
+		}
+		limit = parsed
+	}
+	if raw := query.Get("offset"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 || parsed > 1000000 {
+			writeError(w, http.StatusBadRequest, "offset must be between 0 and 1000000")
+			return
+		}
+		offset = parsed
+	}
+	since, err := parseAuditTime(query.Get("since"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "since must be an RFC 3339 timestamp")
+		return
+	}
+	until, err := parseAuditTime(query.Get("until"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "until must be an RFC 3339 timestamp")
+		return
+	}
+	if since != nil && until != nil && since.After(*until) {
+		writeError(w, http.StatusBadRequest, "since must not be after until")
+		return
+	}
+	filter := storage.AuditFilter{
+		Principal: strings.TrimSpace(query.Get("principal")),
+		Action: strings.TrimSpace(query.Get("action")),
+		ResourceType: strings.TrimSpace(query.Get("resource_type")),
+		Decision: strings.TrimSpace(query.Get("decision")),
+		Since: since, Until: until, Limit: limit, Offset: offset,
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalRead, "audit_log", "collection", "normal"); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	entries, total, err := s.db.SearchAuditEntries(r.Context(), filter)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid audit query")
+		return
+	}
+	response := auditPageResponse{
+		Entries: make([]auditResponse, 0, len(entries)),
+		Total: total, Limit: limit, Offset: offset,
+	}
+	for _, entry := range entries {
+		response.Entries = append(response.Entries, mapAuditEntry(entry))
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
 func (s *Server) getDailyLog(w http.ResponseWriter, r *http.Request) {
 	date := r.PathValue("date")
 	if !validDailyLogDate(date) {
@@ -877,6 +936,111 @@ func validTaskStatus(value string, allowEmpty bool) bool {
 	default:
 		return false
 	}
+}
+
+func parseAuditTime(value string) (*time.Time, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, nil
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return nil, err
+	}
+	utc := parsed.UTC()
+	return &utc, nil
+}
+
+func mapAuditEntry(entry storage.AuditEntry) auditResponse {
+	details := safeAuditDetails(entry.DetailsJSON)
+	classification := details["classification"]
+	resourceID := ""
+	destination := ""
+	if classification == "" || classification == "normal" {
+		resourceID = safeAuditIdentifier(entry.ResourceID)
+		destination = safeAuditText(entry.Destination)
+	}
+	digest := ""
+	if len(entry.OperationDigest) == 64 {
+		if decoded, err := hex.DecodeString(entry.OperationDigest); err == nil && len(decoded) == 32 {
+			digest = strings.ToLower(entry.OperationDigest)
+		}
+	}
+	return auditResponse{
+		ID: safeAuditIdentifier(entry.ID),
+		Principal: safeAuditIdentifier(entry.Principal),
+		Action: safeAuditIdentifier(entry.Action),
+		ResourceType: safeAuditIdentifier(entry.ResourceType),
+		ResourceID: resourceID,
+		Decision: safeAuditIdentifier(entry.Decision),
+		Reason: safeAuditText(entry.Reason),
+		Destination: destination,
+		OperationDigest: digest,
+		CreatedAt: entry.CreatedAt.UTC(),
+		Details: details,
+	}
+}
+
+func safeAuditIdentifier(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 128 {
+		return ""
+	}
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || strings.ContainsRune("_-.:/", r) {
+			continue
+		}
+		return ""
+	}
+	return value
+}
+
+func safeAuditText(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return ""
+	}
+	result := security.SanitizeText(value)
+	if result.SecretRedacted || result.Sensitive {
+		return "[REDACTED]"
+	}
+	if len(result.Text) > 240 {
+		return result.Text[:240]
+	}
+	return result.Text
+}
+
+func safeAuditDetails(raw string) map[string]string {
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded == nil {
+		return nil
+	}
+	allowed := map[string]struct{}{
+		"classification": {}, "policy_id": {}, "grant_id": {},
+		"tool": {}, "action": {}, "resource": {},
+	}
+	result := make(map[string]string)
+	for key, value := range decoded {
+		if _, ok := allowed[key]; !ok {
+			continue
+		}
+		textValue, ok := value.(string)
+		if !ok || len(textValue) > 128 {
+			continue
+		}
+		sanitized := security.SanitizeText(textValue)
+		if sanitized.SecretRedacted || sanitized.Sensitive {
+			continue
+		}
+		if key == "classification" && sanitized.Text != "normal" &&
+			sanitized.Text != "sensitive" && sanitized.Text != "secret" {
+			continue
+		}
+		result[key] = sanitized.Text
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	return result
 }
 
 func validClassification(value string, allowEmpty bool) bool {
