@@ -78,7 +78,7 @@ const NAV_ITEMS: Array<{ id: Section; label: string; glyph: string }> = [
 
 async function api<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  headers.set("Authorization", \`Bearer \${token}\`);
+  headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -95,7 +95,7 @@ async function api<T>(token: string, path: string, init: RequestInit = {}): Prom
     const message =
       typeof payload === "object" && payload !== null && "error" in payload
         ? String((payload as { error: unknown }).error)
-        : \`Falha HTTP \${response.status}\`;
+        : `Falha HTTP ${response.status}`;
     const error = new Error(message) as APIError;
     error.status = response.status;
     throw error;
@@ -118,9 +118,9 @@ function formatDate(value?: string): string {
 }
 
 function formatBytes(value: number): string {
-  if (value < 1024) return \`\${value} B\`;
-  if (value < 1024 * 1024) return \`\${(value / 1024).toFixed(1)} KB\`;
-  return \`\${(value / (1024 * 1024)).toFixed(1)} MB\`;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function decisionClass(decision: string): string {
@@ -320,7 +320,7 @@ function App(): JSX.Element {
     setWorking(true);
     setError("");
     try {
-      await api<TaskRecord>(token, \`/api/v1/tasks/\${encodeURIComponent(task.id)}\`, {
+      await api<TaskRecord>(token, `/api/v1/tasks/${encodeURIComponent(task.id)}`, {
         method: "PUT",
         body: JSON.stringify({
           title: task.title,
@@ -350,7 +350,7 @@ function App(): JSX.Element {
     try {
       const result = await api<SearchResult>(
         token,
-        \`/api/v1/search?q=\${encodeURIComponent(normalized)}&limit=20\`,
+        `/api/v1/search?q=${encodeURIComponent(normalized)}&limit=20`,
       );
       setSearchResults(result);
     } catch (cause) {
@@ -559,13 +559,13 @@ function Overview({
                 <button
                   class="task-check"
                   type="button"
-                  aria-label={\`Concluir \${task.title}\`}
+                  aria-label={`Concluir ${task.title}`}
                   disabled={working}
                   onClick={() => onComplete(task)}
                 />
                 <div class="task-main">
                   <strong>{task.title}</strong>
-                  <span>{task.due_at ? \`Prazo \${formatDate(task.due_at)}\` : "Sem prazo definido"}</span>
+                  <span>{task.due_at ? `Prazo ${formatDate(task.due_at)}` : "Sem prazo definido"}</span>
                 </div>
               </div>
             ))}
@@ -732,7 +732,7 @@ function TasksPage({
                 {task.status === "completed" ? (
                   <span class="task-complete-mark">✓</span>
                 ) : (
-                  <button class="task-check" type="button" disabled={working} onClick={() => onComplete(task)} aria-label={\`Concluir \${task.title}\`} />
+                  <button class="task-check" type="button" disabled={working} onClick={() => onComplete(task)} aria-label={`Concluir ${task.title}`} />
                 )}
                 <div class="task-main">
                   <strong class={task.status === "completed" ? "task-done" : ""}>{task.title}</strong>
@@ -785,13 +785,13 @@ function SearchPage({
           {total === 0 ? <EmptyState title="Nenhum resultado encontrado" detail="Tente outros termos ou uma expressão mais simples." /> : (
             <div class="search-results">
               {results.documents.map((item) => (
-                <ResultRow key={item.id} glyph="MD" title={item.title} subtitle={\`Documento · \${item.folder || "Sem pasta"}\`} />
+                <ResultRow key={item.id} glyph="MD" title={item.title} subtitle={`Documento · ${item.folder || "Sem pasta"}`} />
               ))}
               {results.tasks.map((item) => (
-                <ResultRow key={item.id} glyph="✓" title={item.title} subtitle={\`Tarefa · \${item.status}\`} />
+                <ResultRow key={item.id} glyph="✓" title={item.title} subtitle={`Tarefa · ${item.status}`} />
               ))}
               {results.attachments.map((item) => (
-                <ResultRow key={item.id} glyph="↗" title={item.file_name} subtitle={\`Anexo · \${formatBytes(item.size_bytes)} · \${item.media_type}\`} />
+                <ResultRow key={item.id} glyph="↗" title={item.file_name} subtitle={`Anexo · ${formatBytes(item.size_bytes)} · ${item.media_type}`} />
               ))}
             </div>
           )}
@@ -823,7 +823,7 @@ function AuditPage({ token, onError, onUnauthorized }: { token: string; onError:
     if (decision) params.set("decision", decision);
     if (action) params.set("action", action);
     try {
-      const result = await api<AuditPage>(token, \`/api/v1/audit?\${params.toString()}\`);
+      const result = await api<AuditPage>(token, `/api/v1/audit?${params.toString()}`);
       setPage(result);
     } catch (cause) {
       if ((cause as APIError).status === 401) onUnauthorized();
