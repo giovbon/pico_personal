@@ -187,12 +187,12 @@ func ServeProcessHookWithApproval(
 
 			result := map[string]any{"action": "continue"}
 			if engine != nil {
-				disclosure, err := recorder.EvaluateAfterTool(ctx, engine, payload)
+				allowed, reason, err := recorder.AuthorizeAfterTool(ctx, engine, approvalManager, payload)
 				if err != nil {
 					logWriter.Printf("tool-result disclosure policy failed for %q: withheld", payload.Tool)
-					result = withheldToolResult("Tool output was withheld because its disclosure policy could not be verified.", payload.Result != nil && payload.Result.Async)
-				} else if disclosure.Action == "modify" {
-					result = withheldToolResult(disclosure.Reason, payload.Result != nil && payload.Result.Async)
+					result = withheldToolResult("Tool output was withheld because its disclosure could not be verified.", payload.Result != nil && payload.Result.Async)
+				} else if !allowed {
+					result = withheldToolResult(reason, payload.Result != nil && payload.Result.Async)
 				}
 			}
 			if err := writeRPCResult(writer, request.ID, result); err != nil {
