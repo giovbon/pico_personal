@@ -267,10 +267,6 @@ function App(): JSX.Element {
   }, [token, refreshKey]);
 
   const pendingTasks = tasks.filter((task) => task.status === "open" || task.status === "in_progress");
-  const latestDocuments = [...documents].sort(
-    (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
-  ).slice(0, 5);
-
   const refresh = (clearNotice = true) => {
     if (clearNotice) setNotice("");
     setRefreshKey((current) => current + 1);
@@ -320,6 +316,7 @@ function App(): JSX.Element {
           title: task.title,
           details: task.details,
           status: "completed",
+          due_at: task.due_at ?? null,
           classification: task.classification,
         }),
       });
@@ -407,7 +404,8 @@ function App(): JSX.Element {
           <div class="topbar-actions">
             <span class="connection-label"><span class="secure-dot" /> Conectado</span>
             <button class="icon-button" type="button" title="Atualizar dados" onClick={refresh}>↻</button>
-            <div class="avatar" title="Proprietário">P</div>
+            <button class="signout-button" type="button" onClick={logout}>Sair</button>
+          <div class="avatar" title="Proprietário">P</div>
           </div>
         </header>
 
