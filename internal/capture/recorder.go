@@ -335,10 +335,11 @@ func (r *Recorder) ensureConversation(
 	}
 	identity := strings.TrimSpace(sessionKey)
 	if identity == "" {
-		identity = strings.TrimSpace(account) + "\x00" + strings.TrimSpace(chatID)
-	}
-	if identity == "\x00" || identity == "" {
-		return "", errors.New("cannot associate event with a conversation: no session or chat identity")
+		chatID = strings.TrimSpace(chatID)
+		if chatID == "" {
+			return "", errors.New("cannot associate event with a conversation: no session key or chat ID")
+		}
+		identity = strings.TrimSpace(account) + "\x00" + chatID
 	}
 
 	chatRef, err := r.keyring.Token("chat:"+channel, identity)
