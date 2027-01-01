@@ -571,12 +571,33 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		Attachments: make([]attachmentResponse, 0, len(attachments)),
 	}
 	for _, record := range documents {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "document", record.ID, record.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
+		}
 		response.Documents = append(response.Documents, mapDocument(record))
 	}
 	for _, record := range tasks {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "task", record.ID, record.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
+		}
 		response.Tasks = append(response.Tasks, mapTask(record))
 	}
 	for _, record := range attachments {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "attachment", record.ID, record.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
+		}
 		response.Attachments = append(response.Attachments, mapAttachment(record))
 	}
 	writeJSON(w, http.StatusOK, response)
