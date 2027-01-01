@@ -90,16 +90,20 @@ Example configuration fragment:
 }
 ```
 
-The hook inherits the parent process environment. Set `PICO_PERSONAL_DB` and `PICO_PERSONAL_KEY_FILE` in the PicoClaw service environment, or pass `--db` and `--key-file` in the command array. Initialize and back up the master key before enabling capture:
+The hook inherits the parent process environment. Set `PICO_PERSONAL_DB` and `PICO_PERSONAL_KEY_FILE` in the PicoClaw service environment, or pass `--db` and `--key-file` in the command array. The command now initializes both the capture recorder and the backend Policy Engine. Initialize and back up the master key before enabling capture:
 
 ```sh
 pico-personal security init-key
 pico-personal db migrate
 ```
 
-The observer records turn start/end and tool lifecycle events. LLM request/response iterations are intentionally ignored so they do not create duplicate conversation messages. Tool arguments and results are captured through `after_tool`; the hook returns `continue` from `before_tool` and does not modify arguments, results, or approval decisions.
+The recorder captures turn start/end and tool lifecycle events. LLM request/response iterations are intentionally ignored so they do not create duplicate conversation messages. Tool arguments and results are captured through `after_tool`.
 
-PicoClaw uses one tool-interception switch for both before/after callbacks. Therefore enabling `after_tool` also invokes `before_tool`; PicoPersonal explicitly returns `continue` there. The hook is a recorder, not a tool approver.
+The same process enforces the Policy Engine at `before_tool`, before PicoClaw executes the requested operation, and at `after_tool`, before a result is returned to the model. It does not modify tool names or arguments. A small allowlist of known read-oriented tools may execute for normal data. Mixed tools such as `gcal` are considered read-only only for explicitly recognized read verbs. Unknown tools and other operations are classified as writes and require an explicit one-time owner grant. E-mail/CPF content in arguments or results is classified as sensitive and requires approval; calendar and newsletter/e-mail reader results are also treated as sensitive by tool category even when no identifier is detected. Credential-like material is classified as secret and is never passed to the model. Media and artifact results are treated as sensitive by default.
+
+When the `before_tool` decision is deny or approval-required without a matching grant, the process hook returns PicoClaw's `deny_tool` action. The agent receives a denial result and the tool is not executed. When the `after_tool` decision is deny or approval-required, the hook returns PicoClaw's `modify` action and replaces the tool output with a generic withheld message, clearing user-facing text and media before they can be sent to the model or chat. The original sanitized output is stored encrypted when classified sensitive/secret. Policy decisions are audited with metadata only; raw arguments and content are not written to the audit log.
+
+PicoClaw uses one tool-interception switch for both before/after callbacks. Therefore enabling `after_tool` also invokes `before_tool`; PicoPersonal uses both callbacks for policy enforcement and encrypted capture. The hook is not an approval UI: it enforces existing rules and consumes valid grants, but it does not ask the owner for approval itself.
 
 ### Capture scope and limitations
 
@@ -107,4 +111,6 @@ PicoClaw uses one tool-interception switch for both before/after callbacks. Ther
 - Obvious credential patterns are redacted locally. E-mail addresses and valid Brazilian CPF values are classified as sensitive and encrypted. This is a conservative heuristic, not a complete personal-data detector; it must not be treated as a replacement for explicit classification or review.
 - Attachments are currently represented by the media count in the turn-start event. Their bytes and full attachment metadata are not imported by this hook.
 - Asynchronous tool acknowledgements are stored with status `running` and no finish timestamp. Correlating a later completion callback is not implemented yet.
-- Runtime observer writes are best-effort and errors are sent to the hook's stderr. Durable retry queues and an administration health view remain future work.
+- As the owner approval UI/Telegram flow is not implemented yet, write operations and sensitive disclosure operations that require approval are denied unless a matching grant has already been created through a trusted administrative integration. This currently includes note writes such as `save_note` and `append_note`; they are not silently allowed.
+- Credential-like values in model-generated tool arguments are denied. Tools should obtain credentials from their own trusted environment/secret injection and must not ask the model to include API keys in arguments.
+- Runtime capture writes are best-effort and errors are sent to the hook's stderr. Policy evaluation errors fail closed by returning `deny_tool`. Durable capture retry queues and an administration health view remain future work.

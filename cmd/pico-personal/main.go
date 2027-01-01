@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/giovbon/pico_personal/internal/capture"
+	"github.com/giovbon/pico_personal/internal/policy"
 	"github.com/giovbon/pico_personal/internal/security"
 	"github.com/giovbon/pico_personal/internal/storage"
 )
@@ -118,7 +119,11 @@ func runHook(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return capture.ServeProcessHook(ctx, recorder, os.Stdin, os.Stdout, os.Stderr)
+	policyEngine, err := policy.NewEngine(db)
+	if err != nil {
+		return fmt.Errorf("initialize tool policy engine: %w", err)
+	}
+	return capture.ServeProcessHookWithPolicy(ctx, recorder, policyEngine, os.Stdin, os.Stdout, os.Stderr)
 }
 
 func runSecurity(args []string) error {

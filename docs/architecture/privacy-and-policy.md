@@ -72,11 +72,13 @@ The authenticated owner can inspect all stored records, including encrypted sens
 
 Administrative access does not mean the LLM may access the same data.
 
-The Policy Engine currently exists as a backend library and persistence API. It is not yet connected to PicoClaw's before-tool execution path or to a web/Telegram approval UI. Until that integration is complete, the existing process hook is an observer and must not be treated as the enforcement boundary.
+The Policy Engine is connected to PicoClaw's `before_tool` and `after_tool` process-hook callbacks. Before execution, the hook denies operations that are not allowed or lack a matching one-time grant. After execution, it evaluates disclosure of tool results to the model and replaces sensitive/secret or otherwise unauthorized results with a generic withheld response, removing user-facing text and media. Sensitive outputs are captured encrypted before the result is modified.
+
+The web/Telegram approval UI is not implemented yet. Therefore operations that require approval remain blocked unless a matching grant has been issued through a trusted administrative integration. The current hook does not ask the owner for approval itself.
 
 ## Audit and redaction
 
-Audit events record principal, action, resource ID, decision, reason, destination and timestamp. They must not copy sensitive content or secret values.
+Audit events record principal, action, resource ID, decision, reason, destination and timestamp. They must not copy sensitive content or secret values. The implementation omits sensitive resource identifiers and destinations and records only a one-way operation digest for correlation.
 
 Tool arguments and results must pass through redaction before being written to general-purpose logs. Sensitive payloads are stored only in their encrypted field.
 

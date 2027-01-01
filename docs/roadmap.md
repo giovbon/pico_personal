@@ -40,7 +40,8 @@
 
 - [x] Implement the local AES-256-GCM keyring and master-key initialization.
 - [ ] Extend authenticated-encryption persistence services to documents, tasks and attachment metadata.
-- [x] Implement Policy Engine and one-operation expiring approval grants (backend library; runtime enforcement integration remains pending).
+- [x] Implement Policy Engine and one-operation expiring approval grants.
+- [x] Enforce policy before PicoClaw tool execution and filter sensitive tool outputs before model disclosure.
 - [ ] Add Telegram approval flow with operation digest and expiry.
 - [ ] Add credential reference/injection boundary.
 - [ ] Add audit views and redaction tests.
