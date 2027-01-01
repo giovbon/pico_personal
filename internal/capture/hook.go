@@ -140,8 +140,7 @@ func writeRPCMessage(writer *bufio.Writer, response rpcResponse) error {
 	if _, err := writer.Write(body); err != nil {
 		return fmt.Errorf("write JSON-RPC response: %w", err)
 	}
-	if err := writer.WriteByte('
-'); err != nil {
+	if err := writer.WriteByte('\n'); err != nil {
 		return fmt.Errorf("write JSON-RPC newline: %w", err)
 	}
 	if err := writer.Flush(); err != nil {
