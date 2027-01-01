@@ -96,7 +96,10 @@ type hookToolResult struct {
 	ForUser string `json:"for_user"`
 	IsError bool   `json:"is_error"`
 	Async   bool   `json:"async"`
-	Silent  bool   `json:"silent"`
+	Silent          bool     `json:"silent"`
+	Media           []string `json:"media,omitempty"`
+	ArtifactTags    []string `json:"artifact_tags,omitempty"`
+	ResponseHandled bool     `json:"response_handled,omitempty"`
 }
 
 type afterToolPayload struct {
@@ -200,6 +203,12 @@ func (r *Recorder) RecordAfterTool(ctx context.Context, payload afterToolPayload
 			}
 			resultText += "[User-facing result]\n" + payload.Result.ForUser
 		}
+		if len(payload.Result.Media) > 0 {
+			resultText += fmt.Sprintf("\n[Tool returned %d media attachment(s)]", len(payload.Result.Media))
+		}
+		if len(payload.Result.ArtifactTags) > 0 {
+			resultText += fmt.Sprintf("\n[Tool returned %d local artifact reference(s)]", len(payload.Result.ArtifactTags))
+		}
 		if payload.Result.IsError {
 			status = "failed"
 		} else if payload.Result.Async {
@@ -209,11 +218,15 @@ func (r *Recorder) RecordAfterTool(ctx context.Context, payload afterToolPayload
 	sanitizedResult := security.SanitizeText(resultText)
 	safeArgsText := safeArgs
 	argsSensitive := security.ContainsSensitiveIdentifier(safeArgsText)
+	containsMedia := payload.Result != nil &&
+		(len(payload.Result.Media) > 0 || len(payload.Result.ArtifactTags) > 0)
 	classification := "normal"
-	if sanitizedResult.Sensitive || argsSensitive {
+	switch {
+	case argsRedacted || sanitizedResult.SecretRedacted:
+		classification = "secret"
+	case sanitizedResult.Sensitive || argsSensitive || containsMedia:
 		classification = "sensitive"
 	}
-	_ = argsRedacted // redaction is reflected in safeArgs; the secret itself is never persisted.
 
 	finishedAt := time.Now().UTC()
 	startedAt := finishedAt.Add(-payload.Duration)
