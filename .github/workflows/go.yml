@@ -28,6 +28,12 @@ jobs:
       - name: Verify dependencies
         run: go mod verify
 
+      - name: Print generated checksums for bootstrap review
+        run: |
+          echo "PICO_PERSONAL_GO_SUM_BEGIN"
+          cat go.sum
+          echo "PICO_PERSONAL_GO_SUM_END"
+
       - name: Test
         run: go test -race ./...
 
