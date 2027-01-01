@@ -236,6 +236,26 @@ func (db *DB) FinishCaptureFailure(ctx context.Context, id string, succeeded boo
 	return nil
 }
 
+// RequeueFailedCaptureFailures resets terminal failures for an explicit
+// operator-requested retry after the underlying problem has been addressed.
+func (db *DB) RequeueFailedCaptureFailures(ctx context.Context) (int64, error) {
+	if db == nil || db.sql == nil {
+		return 0, errors.New("database is not open")
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := db.sql.ExecContext(ctx,
+		"UPDATE capture_failures SET status='pending',attempts=0,last_error_code='manual_retry',next_attempt_at=?,lease_until=NULL,resolved_at=NULL,updated_at=? WHERE status='failed'",
+		now, now)
+	if err != nil {
+		return 0, fmt.Errorf("requeue terminal capture failures: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("count requeued capture failures: %w", err)
+	}
+	return count, nil
+}
+
 func (db *DB) CaptureHealth(ctx context.Context) (CaptureHealth,error) {
 	if db==nil || db.sql==nil{return CaptureHealth{},errors.New("database is not open")}
 	var result CaptureHealth
