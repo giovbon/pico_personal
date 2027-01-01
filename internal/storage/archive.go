@@ -296,6 +296,20 @@ func (store *AttachmentStore) WriteMarkdownArchive(ctx context.Context, destinat
 	return summary, nil
 }
 
+func validateArchiveFolder(folder string) error {
+	if strings.TrimSpace(folder) == "" {
+		return nil
+	}
+	if strings.ContainsRune(folder, 0) || strings.Contains(folder, "\\") || path.IsAbs(folder) {
+		return errors.New("archive document folder must be a relative logical path")
+	}
+	clean := path.Clean(folder)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || clean != folder {
+		return errors.New("archive document folder contains an unsafe path")
+	}
+	return nil
+}
+
 func validateArchivePath(name string) error {
 	if name == "" || strings.ContainsRune(name, 0) || strings.Contains(name, "\\") || path.IsAbs(name) {
 		return fmt.Errorf("invalid archive path %q", name)
@@ -397,6 +411,9 @@ func (store *AttachmentStore) parseMarkdownArchive(data []byte, options ArchiveI
 			return archivePayload{}, fmt.Errorf("archive contains duplicate document ID %q", document.ID)
 		}
 		documentIDs[document.ID] = struct{}{}
+		if err := validateArchiveFolder(document.Folder); err != nil {
+			return archivePayload{}, fmt.Errorf("archive document %q: %w", document.ID, err)
+		}
 		if document.Classification == "secret" {
 			return archivePayload{}, errors.New("secret documents are not accepted in Markdown archives")
 		}
