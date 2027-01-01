@@ -98,7 +98,7 @@ func (db *DB) GetApprovalRequest(ctx context.Context, id string) (ApprovalReques
 	}
 	var request ApprovalRequestRecord
 	var resourceID, destination, purpose, tool, turnID, decidedBy sql.NullString
-	var decidedAt, notificationAttemptedAt sql.NullString
+	var decidedAt, decidedProof, notificationAttemptedAt sql.NullString
 	var telegramMessageID sql.NullInt64
 	var createdAt, expiresAt string
 	err := db.sql.QueryRowContext(ctx, `
@@ -112,7 +112,7 @@ func (db *DB) GetApprovalRequest(ctx context.Context, id string) (ApprovalReques
 		&resourceID, &request.Classification, &destination, &purpose, &tool,
 		&request.OperationDigest, &request.ConversationID, &turnID,
 		&request.SealedOperation, &request.EncryptionKeyID, &request.Status,
-		&createdAt, &expiresAt, &decidedAt, &decidedBy, &request.DecisionProof,
+		&createdAt, &expiresAt, &decidedAt, &decidedBy, &decidedProof,
 		&notificationAttemptedAt, &telegramMessageID,
 	)
 	if err != nil {
@@ -127,6 +127,7 @@ func (db *DB) GetApprovalRequest(ctx context.Context, id string) (ApprovalReques
 	request.Tool = tool.String
 	request.TurnID = turnID.String
 	request.DecidedBy = decidedBy.String
+	request.DecisionProof = decidedProof.String
 	request.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt)
 	if err != nil {
 		return ApprovalRequestRecord{}, fmt.Errorf("parse approval request creation time: %w", err)
