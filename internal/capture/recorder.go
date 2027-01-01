@@ -519,11 +519,16 @@ func (r *Recorder) RetryPendingCaptureFailures(ctx context.Context, limit, maxAt
 		case "unsupported_capture_event_kind":
 			errorCode = "unsupported_capture_event_kind"
 		}
-		if err := r.db.FinishCaptureFailure(ctx, failure.ID, false, errorCode, next, maxAttempts); err != nil {
+		attemptLimit := maxAttempts
+		terminalPayloadError := errorCode == "invalid_runtime_event_payload" ||
+			errorCode == "invalid_after_tool_payload" || errorCode == "unsupported_capture_event_kind"
+		if terminalPayloadError {
+			attemptLimit = 1
+		}
+		if err := r.db.FinishCaptureFailure(ctx, failure.ID, false, errorCode, next, attemptLimit); err != nil {
 			return result, fmt.Errorf("reschedule capture retry: %w", err)
 		}
-		if failure.Attempts >= maxAttempts || errorCode == "invalid_runtime_event_payload" ||
-			errorCode == "invalid_after_tool_payload" || errorCode == "unsupported_capture_event_kind" {
+		if failure.Attempts >= attemptLimit {
 			result.Failed++
 		} else {
 			result.Rescheduled++
