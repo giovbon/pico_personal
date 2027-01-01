@@ -526,3 +526,141 @@ func TestServeProcessHookWithPolicyBlocksWriteAndAllowsRead(t *testing.T) {
 		t.Fatalf("audit entries = %d, want 2 tool decisions", len(audit))
 	}
 }
+
+func TestEvaluateAfterToolControlsSensitiveModelDisclosure(t *testing.T) {
+	recorder, db, _, _ := newTestRecorder(t)
+	engine, err := policy.NewEngine(db)
+	if err != nil {
+		t.Fatalf("policy.NewEngine() error = %v", err)
+	}
+
+	base := afterToolPayload{
+		Meta: hookMeta{TurnID: "turn-disclosure", SessionKey: "session-disclosure"},
+		Context: &hookContext{Inbound: &hookInbound{
+			Channel: "telegram", Account: "bot", ChatID: "456",
+		}},
+		Tool: "read_note",
+		Arguments: map[string]any{"note_id": "note-1"},
+	}
+
+	tests := []struct {
+		name       string
+		result     *hookToolResult
+		wantAction string
+	}{
+		{
+			name: "normal result may reach model",
+			result: &hookToolResult{ForLLM: "The note title is Project Plan"},
+			wantAction: "continue",
+		},
+		{
+			name: "email result requires approval",
+			result: &hookToolResult{ForLLM: "Contact pessoa@example.com about the invoice"},
+			wantAction: "modify",
+		},
+		{
+			name: "credential result is withheld",
+			result: &hookToolResult{ForLLM: "Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456"},
+			wantAction: "modify",
+		},
+		{
+			name: "media result requires approval",
+			result: &hookToolResult{ForLLM: "Image generated", Media: []string{"media://private-image"}},
+			wantAction: "modify",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			payload := base
+			payload.Result = test.result
+			decision, err := recorder.EvaluateAfterTool(context.Background(), engine, payload)
+			if err != nil {
+				t.Fatalf("EvaluateAfterTool() error = %v", err)
+			}
+			if decision.Action != test.wantAction {
+				t.Fatalf("action = %q, want %q (reason: %s)", decision.Action, test.wantAction, decision.Reason)
+			}
+		})
+	}
+}
+
+func TestServeProcessHookWithPolicyWithholdsSensitiveToolOutput(t *testing.T) {
+	recorder, db, _, path := newTestRecorder(t)
+	engine, err := policy.NewEngine(db)
+	if err != nil {
+		t.Fatalf("policy.NewEngine() error = %v", err)
+	}
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"hook.hello","params":{"name":"pico-personal","version":1,"modes":["observe","tool"]}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"hook.after_tool","params":{"Meta":{"AgentID":"main","TurnID":"turn-private-result","SessionKey":"session-private-result"},"Context":{"Inbound":{"Channel":"telegram","Account":"bot","ChatID":"789"}},"Tool":"read_note","Arguments":{"note_id":"note-2"},"Result":{"for_llm":"Contact pessoa@example.com about this note","for_user":"Contact pessoa@example.com","is_error":false,"async":false},"Duration":1000000}}`,
+	}, "\n") + "\n"
+
+	var output bytes.Buffer
+	var diagnostics bytes.Buffer
+	if err := ServeProcessHookWithPolicy(
+		context.Background(), recorder, engine,
+		strings.NewReader(input), &output, &diagnostics,
+	); err != nil {
+		t.Fatalf("ServeProcessHookWithPolicy() error = %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("JSON-RPC response count = %d, want 2; output=%q", len(lines), output.String())
+	}
+	var response struct {
+		ID uint64 `json:"id"`
+		Result struct {
+			Action string `json:"action"`
+			Reason string `json:"reason"`
+			Result struct {
+				Result struct {
+					ForLLM string   `json:"for_llm"`
+					ForUser string  `json:"for_user"`
+					Silent bool     `json:"silent"`
+					Media []string  `json:"media"`
+				} `json:"result"`
+			} `json:"result"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &response); err != nil {
+		t.Fatalf("decode after_tool response: %v", err)
+	}
+	if response.ID != 2 || response.Result.Action != "modify" {
+		t.Fatalf("after_tool response = %+v, want ID 2 and modify action", response)
+	}
+	if strings.Contains(response.Result.Result.Result.ForLLM, "pessoa@example.com") {
+		t.Fatal("sensitive result was returned to the model")
+	}
+	if !strings.Contains(response.Result.Result.Result.ForLLM, "withheld") {
+		t.Fatalf("model placeholder = %q, want withheld message", response.Result.Result.Result.ForLLM)
+	}
+	if response.Result.Result.Result.ForUser != "" || !response.Result.Result.Result.Silent ||
+		len(response.Result.Result.Result.Media) != 0 {
+		t.Fatalf("sensitive output was not fully withheld: %+v", response.Result.Result.Result)
+	}
+
+	localDB := openReadDB(t, path)
+	var classification string
+	var resultText sql.NullString
+	var sealed []byte
+	if err := localDB.QueryRowContext(context.Background(),
+		"SELECT classification, result_text, sealed_payload FROM tool_runs WHERE tool_name = 'read_note'",
+	).Scan(&classification, &resultText, &sealed); err != nil {
+		t.Fatalf("read stored tool result: %v", err)
+	}
+	if classification != "sensitive" || resultText.Valid || len(sealed) == 0 {
+		t.Fatalf("stored result classification=%q result_text_valid=%v ciphertext=%d",
+			classification, resultText.Valid, len(sealed))
+	}
+	var matches int
+	if err := localDB.QueryRowContext(context.Background(),
+		"SELECT COUNT(*) FROM tool_runs_fts WHERE tool_runs_fts MATCH 'pessoa'",
+	).Scan(&matches); err != nil {
+		t.Fatalf("query tool result FTS: %v", err)
+	}
+	if matches != 0 {
+		t.Fatalf("sensitive tool result FTS matches = %d, want 0", matches)
+	}
+}
