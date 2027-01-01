@@ -30,6 +30,7 @@ type ApprovalRequestRecord struct {
 	ExpiresAt                time.Time
 	DecidedAt                *time.Time
 	DecidedBy                string
+	DecisionProof            string
 	NotificationAttemptedAt  *time.Time
 	TelegramMessageID        *int64
 }
@@ -104,14 +105,14 @@ func (db *DB) GetApprovalRequest(ctx context.Context, id string) (ApprovalReques
 		SELECT id, principal, action, resource_type, resource_id, classification,
 			destination, purpose, tool, operation_digest, conversation_id, turn_id,
 			sealed_operation, encryption_key_id, status, created_at, expires_at,
-			decided_at, decided_by, notification_attempted_at, telegram_message_id
+			decided_at, decided_by, decision_proof, notification_attempted_at, telegram_message_id
 		FROM approval_requests WHERE id = ?
 	`, id).Scan(
 		&request.ID, &request.Principal, &request.Action, &request.ResourceType,
 		&resourceID, &request.Classification, &destination, &purpose, &tool,
 		&request.OperationDigest, &request.ConversationID, &turnID,
 		&request.SealedOperation, &request.EncryptionKeyID, &request.Status,
-		&createdAt, &expiresAt, &decidedAt, &decidedBy,
+		&createdAt, &expiresAt, &decidedAt, &decidedBy, &request.DecisionProof,
 		&notificationAttemptedAt, &telegramMessageID,
 	)
 	if err != nil {
@@ -265,7 +266,7 @@ func (db *DB) MarkApprovalNotificationAttempt(
 // audit event. A callback cannot change a request twice or after expiry.
 func (db *DB) DecideApprovalRequest(
 	ctx context.Context,
-	id, status, decidedBy, auditID string,
+	id, status, decidedBy, auditID, decisionProof string,
 	at time.Time,
 ) (bool, error) {
 	if db == nil || db.sql == nil {
@@ -275,7 +276,7 @@ func (db *DB) DecideApprovalRequest(
 		return false, errors.New("approval decision must be approved or rejected")
 	}
 	if strings.TrimSpace(id) == "" || strings.TrimSpace(decidedBy) == "" ||
-		strings.TrimSpace(auditID) == "" || at.IsZero() {
+		strings.TrimSpace(auditID) == "" || strings.TrimSpace(decisionProof) == "" || at.IsZero() {
 		return false, errors.New("approval decision identity and timestamp are required")
 	}
 	tx, err := db.sql.BeginTx(ctx, nil)
@@ -297,10 +298,10 @@ func (db *DB) DecideApprovalRequest(
 	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE approval_requests
-		SET status = ?, decided_at = ?, decided_by = ?
+		SET status = ?, decided_at = ?, decided_by = ?, decision_proof = ?
 		WHERE id = ? AND status = 'pending' AND expires_at > ?
-	`, status, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), decidedBy, id,
-		at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"))
+	`, status, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), decidedBy,
+		decisionProof, id, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"))
 	if err != nil {
 		return false, fmt.Errorf("update approval request decision: %w", err)
 	}
