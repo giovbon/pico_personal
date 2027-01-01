@@ -51,6 +51,7 @@
 
 ## Milestone 5 — Web application
 
+- [x] Add a loopback-first authenticated Go HTTP API for documents, tasks, search, daily logs and attachments; enforce owner policy and audit decisions.
 - [ ] Reuse appropriate PicoClaw launcher/backend capabilities.
 - [ ] Build a Preact + TypeScript application with Vite.
 - [ ] Add configuration, memory, history, documents and database views.
