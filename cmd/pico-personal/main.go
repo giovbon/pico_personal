@@ -5,7 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/giovbon/pico_personal/internal/api"
+	"github.com/giovbon/pico_personal/internal/config"
 	"github.com/giovbon/pico_personal/internal/approval"
 	"github.com/giovbon/pico_personal/internal/capture"
 	"github.com/giovbon/pico_personal/internal/policy"
@@ -25,6 +26,12 @@ import (
 const version = "0.1.0-dev"
 
 func main() {
+	logging, loggingErr := config.LoadLogging()
+	if loggingErr != nil {
+		fmt.Fprintln(os.Stderr, "pico-personal:", loggingErr)
+		os.Exit(2)
+	}
+	slog.SetDefault(config.NewLogger(os.Stderr, logging))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {
@@ -184,7 +191,7 @@ func runApprovals(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	logger := log.New(os.Stderr, "pico-personal approvals: ", log.LstdFlags|log.LUTC)
+	logger := slog.Default().With("component", "telegram_approvals")
 	return bot.Run(ctx, logger)
 }
 
@@ -243,14 +250,14 @@ func runAPI(ctx context.Context, args []string) error {
 		IdleTimeout: 90 * time.Second,
 		MaxHeaderBytes: 1 << 20,
 	}
-	logger := log.New(os.Stderr, "pico-personal api: ", log.LstdFlags|log.LUTC)
+	logger := slog.Default().With("component", "api")
 	if tokenCreated {
-		logger.Printf("created owner-only bearer token at %s; read it locally to authorize API requests", *tokenPath)
+		logger.Info(fmt.Sprintf("created owner-only bearer token at %s; read it locally to authorize API requests", *tokenPath))
 	}
 	if *allowRemote {
-		logger.Printf("remote listener enabled at %s; TLS and access restrictions must be provided by a trusted reverse proxy", *listenAddress)
+		logger.Info(fmt.Sprintf("remote listener enabled at %s; TLS and access restrictions must be provided by a trusted reverse proxy", *listenAddress))
 	} else {
-		logger.Printf("listening on %s (loopback only)", *listenAddress)
+		logger.Info(fmt.Sprintf("listening on %s (loopback only)", *listenAddress))
 	}
 
 	listenErrors := make(chan error, 1)
