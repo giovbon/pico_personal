@@ -267,7 +267,7 @@ func (db *DB) MarkApprovalNotificationAttempt(
 // audit event. A callback cannot change a request twice or after expiry.
 func (db *DB) DecideApprovalRequest(
 	ctx context.Context,
-	id, status, decidedBy, auditID, decisionProof string,
+	id, status, decidedBy, auditID, decisionProof, expectedDigest string,
 	at time.Time,
 ) (bool, error) {
 	if db == nil || db.sql == nil {
@@ -277,7 +277,8 @@ func (db *DB) DecideApprovalRequest(
 		return false, errors.New("approval decision must be approved or rejected")
 	}
 	if strings.TrimSpace(id) == "" || strings.TrimSpace(decidedBy) == "" ||
-		strings.TrimSpace(auditID) == "" || strings.TrimSpace(decisionProof) == "" || at.IsZero() {
+		strings.TrimSpace(auditID) == "" || strings.TrimSpace(decisionProof) == "" ||
+		strings.TrimSpace(expectedDigest) == "" || at.IsZero() {
 		return false, errors.New("approval decision identity and timestamp are required")
 	}
 	tx, err := db.sql.BeginTx(ctx, nil)
@@ -297,12 +298,15 @@ func (db *DB) DecideApprovalRequest(
 	if err != nil {
 		return false, fmt.Errorf("read approval request for decision: %w", err)
 	}
+	if digest != expectedDigest {
+		return false, nil
+	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE approval_requests
 		SET status = ?, decided_at = ?, decided_by = ?, decision_proof = ?
-		WHERE id = ? AND status = 'pending' AND expires_at > ?
+		WHERE id = ? AND status = 'pending' AND expires_at > ? AND operation_digest = ?
 	`, status, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), decidedBy,
-		decisionProof, id, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"))
+		decisionProof, id, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), expectedDigest)
 	if err != nil {
 		return false, fmt.Errorf("update approval request decision: %w", err)
 	}
