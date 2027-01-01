@@ -174,7 +174,7 @@ func (db *DB) ListApprovalRequestsForNotification(
 	if limit < 1 || limit > 100 {
 		limit = 20
 	}
-	retryBefore := at.UTC().Add(-retryAfter).Format(time.RFC3339Nano)
+	retryBefore := at.UTC().Add(-retryAfter).Format("2006-01-02T15:04:05.000000000Z07:00")
 	rows, err := db.sql.QueryContext(ctx, `
 		SELECT id, principal, action, resource_type, resource_id, classification,
 			destination, purpose, tool, operation_digest, conversation_id, turn_id,
