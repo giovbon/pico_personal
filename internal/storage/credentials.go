@@ -291,6 +291,8 @@ func ValidateCredentialEnvironmentName(name string) error {
 	for _,reserved:=range []string{
 		"PATH","HOME","PWD","OLDPWD","SHELL","IFS","ENV","BASH_ENV","BASHOPTS","SHELLOPTS",
 		"TMPDIR","TMP","TEMP","SYSTEMROOT","WINDIR","APPDATA","LOCALAPPDATA",
+		"PYTHONPATH","PYTHONHOME","NODE_OPTIONS","RUBYOPT","PERL5OPT","JAVA_TOOL_OPTIONS",
+		"CLASSPATH","GIT_CONFIG","GIT_CONFIG_GLOBAL","GIT_CONFIG_SYSTEM",
 	} {
 		if name==reserved {
 			return fmt.Errorf("environment variable %q is reserved",name)
