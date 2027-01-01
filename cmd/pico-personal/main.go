@@ -55,6 +55,8 @@ func run(ctx context.Context, args []string) error {
 		return runSecurity(args[1:])
 	case "hook":
 		return runHook(ctx, args[1:])
+	case "capture":
+		return runCapture(ctx, args[1:])
 	case "approvals":
 		return runApprovals(ctx, args[1:])
 	case "api":
@@ -158,6 +160,51 @@ func runHook(ctx context.Context, args []string) error {
 	return capture.ServeProcessHookWithApproval(
 		ctx, recorder, policyEngine, approvalManager, os.Stdin, os.Stdout, os.Stderr,
 	)
+}
+
+func runCapture(ctx context.Context, args []string) error {
+	if len(args) == 0 || (args[0] != "status" && args[0] != "retry") {
+		return errors.New("expected capture command: status or retry")
+	}
+	command := args[0]
+	flags := flag.NewFlagSet("capture "+command, flag.ContinueOnError)
+	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
+	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
+	keyID := flags.String("key-id", defaultMasterKeyID(), "master key identifier")
+	limit := flags.Int("limit", 20, "maximum number of queued events to retry")
+	maxAttempts := flags.Int("max-attempts", 5, "maximum attempts before an event is marked failed")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *limit < 1 || *limit > 100 {
+		return errors.New("capture retry limit must be between 1 and 100")
+	}
+	if *maxAttempts < 1 || *maxAttempts > 20 {
+		return errors.New("capture maximum attempts must be between 1 and 20")
+	}
+	db, err := storage.Open(ctx, *dbPath)
+	if err != nil { return err }
+	defer db.Close()
+	if err := db.Migrate(ctx); err != nil { return fmt.Errorf("prepare capture queue: %w", err) }
+
+	if command == "status" {
+		health, err := db.CaptureHealth(ctx)
+		if err != nil { return err }
+		fmt.Printf("Capture queue\nPending: %d\nRetrying: %d\nFailed: %d\nResolved: %d\n",
+			health.Pending, health.Retrying, health.Failed, health.Resolved)
+		if health.OldestPendingAt != nil { fmt.Printf("Oldest pending failure: %s\n", health.OldestPendingAt.Format(time.RFC3339)) }
+		if health.LastFailureAt != nil { fmt.Printf("Last failure update: %s\n", health.LastFailureAt.Format(time.RFC3339)) }
+		return nil
+	}
+	keyring, err := security.LoadOrCreate(*keyPath, *keyID)
+	if err != nil { return fmt.Errorf("load capture retry encryption key: %w", err) }
+	recorder, err := capture.NewRecorder(db, keyring)
+	if err != nil { return err }
+	result, err := recorder.RetryPendingCaptureFailures(ctx, *limit, *maxAttempts)
+	if err != nil { return err }
+	fmt.Printf("Capture retry batch\nClaimed: %d\nSucceeded: %d\nRescheduled: %d\nFailed: %d\n",
+		result.Claimed,result.Succeeded,result.Rescheduled,result.Failed)
+	return nil
 }
 
 func runApprovals(ctx context.Context, args []string) error {
@@ -351,6 +398,8 @@ Usage:
   pico-personal db status  [--path PATH]
   pico-personal security init-key [--path PATH] [--key-id ID]
   pico-personal hook [--db PATH] [--key-file PATH] [--key-id ID]
+  pico-personal capture status [--db PATH]
+  pico-personal capture retry [--db PATH] [--key-file PATH] [--limit N] [--max-attempts N]
   pico-personal approvals serve [--db PATH] [--key-file PATH] [--key-id ID] [--bot-token TOKEN] [--owner-id ID]
   pico-personal api serve [--listen 127.0.0.1:8787] [--db PATH] [--key-file PATH] [--token-file PATH] [--allow-remote]
 
