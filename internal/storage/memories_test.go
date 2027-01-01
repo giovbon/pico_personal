@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestSensitiveMemoryIsEncryptedAndExcludedFromAgentSearch(t *testing.T) {
 		t.Fatalf("decrypted memory = %+v", created)
 	}
 
-	var topic, content string
+	var topic, content sql.NullString
 	var sealed []byte
 	var keyID string
 	if err := db.sql.QueryRowContext(ctx,
@@ -76,8 +77,8 @@ func TestSensitiveMemoryIsEncryptedAndExcludedFromAgentSearch(t *testing.T) {
 	).Scan(&topic, &content, &sealed, &keyID); err != nil {
 		t.Fatalf("read stored sensitive memory: %v", err)
 	}
-	if topic != "" || content != "" || len(sealed) == 0 || keyID != ring.KeyID() {
-		t.Fatalf("sensitive memory plaintext topic=%q content=%q sealed=%d key=%q", topic, content, len(sealed), keyID)
+	if topic.Valid || content.Valid || len(sealed) == 0 || keyID != ring.KeyID() {
+		t.Fatalf("sensitive memory plaintext topic_valid=%v content_valid=%v sealed=%d key=%q", topic.Valid, content.Valid, len(sealed), keyID)
 	}
 
 	if _, err := db.GetMemory(ctx, created.ID, nil); err == nil {
@@ -269,7 +270,7 @@ func TestSupersedeMemoryPreservesFutureEffectiveDate(t *testing.T) {
 		t.Fatalf("replacement valid_from = %v, want %v", replacement.ValidFrom, effectiveAt)
 	}
 
-	beforeEffective, err := db.SearchMemoriesAt(ctx, "router firmware", now.Add(time.Hour), 10)
+	beforeEffective, err := db.SearchMemoriesAt(ctx, "firmware version", now.Add(time.Hour), 10)
 	if err != nil {
 		t.Fatalf("SearchMemoriesAt() before effective date error = %v", err)
 	}
@@ -277,7 +278,7 @@ func TestSupersedeMemoryPreservesFutureEffectiveDate(t *testing.T) {
 		t.Fatalf("before effective date results = %+v, want old memory only", beforeEffective)
 	}
 
-	afterEffective, err := db.SearchMemoriesAt(ctx, "router firmware", effectiveAt.Add(time.Second), 10)
+	afterEffective, err := db.SearchMemoriesAt(ctx, "firmware version", effectiveAt.Add(time.Second), 10)
 	if err != nil {
 		t.Fatalf("SearchMemoriesAt() after effective date error = %v", err)
 	}
