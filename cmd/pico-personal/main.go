@@ -261,8 +261,14 @@ func runCredentialSet(ctx context.Context, args []string) error {
 		return fmt.Errorf("source environment variable %q is not set or empty", *fromEnv)
 	}
 	if len(value) > 64<<10 {
+		_ = os.Unsetenv(*fromEnv)
 		return errors.New("credential value exceeds the 64 KiB limit")
 	}
+	secret := []byte(value)
+	_ = os.Unsetenv(*fromEnv)
+	value = ""
+	defer wipeSecret(secret)
+
 	db, err := storage.Open(ctx, *dbPath)
 	if err != nil {
 		return err
@@ -275,8 +281,6 @@ func runCredentialSet(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("load credential encryption key: %w", err)
 	}
-	secret := []byte(value)
-	defer wipeSecret(secret)
 	if err := db.SaveCredential(ctx, *provider, *name, secret, keyring); err != nil {
 		return err
 	}
