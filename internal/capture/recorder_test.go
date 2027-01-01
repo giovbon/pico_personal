@@ -290,3 +290,15 @@ func TestServeProcessHookRespondsToPicoClawCalls(t *testing.T) {
 		t.Fatalf("captured interaction events = %d, want turn-start and tool-result", events)
 	}
 }
+
+func TestRecordRuntimeEventRejectsAccountOnlyIdentity(t *testing.T) {
+	recorder, _, _, _ := newTestRecorder(t)
+	event := RuntimeEvent{
+		ID: "account-only", Kind: "agent.turn.start", Time: time.Now().UTC(),
+		Scope: EventScope{Channel: "telegram", Account: "bot"},
+		Payload: json.RawMessage("{\\"UserMessage\\":\\"hello\\",\\"MediaCount\\":0}"),
+	}
+	if err := recorder.RecordRuntimeEvent(context.Background(), event); err == nil {
+		t.Fatal("capture accepted an account-only identity without a session key or chat ID")
+	}
+}
