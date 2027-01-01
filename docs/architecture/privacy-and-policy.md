@@ -21,7 +21,7 @@ The agent never receives direct SQLite, arbitrary filesystem or credential-vault
 
 Secret values are never eligible for LLM context. The agent may receive a non-sensitive reference or status, and a trusted tool adapter may inject the secret directly into the downstream operation.
 
-Sensitive and secret payloads must be encrypted at rest before they are accepted by the persistence API. Plaintext copies must not be written to FTS, logs, audit metadata, crash reports or analytics.
+Sensitive and secret payloads must be encrypted at rest before they are accepted by the persistence API. Platform chat identifiers should be represented by keyed opaque references for correlation; raw identifiers must not become searchable profile data. Plaintext copies must not be written to FTS, logs, audit metadata, crash reports or analytics.
 
 ## Actions and destinations
 
