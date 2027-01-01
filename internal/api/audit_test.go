@@ -171,3 +171,18 @@ func TestAuditResponseFailsClosedForUnknownOrMissingClassification(t *testing.T)
 		}
 	}
 }
+
+func TestAuditEndpointRespectsExplicitPolicyDenial(t *testing.T) {
+	service, db, _ := newAPITestServer(t)
+	if err := db.SaveAccessPolicy(context.Background(), storage.AccessPolicyRecord{
+		ID: "deny-audit-view", Principal: "admin", ResourceType: "audit_log",
+		Classification: "normal", Action: "local_read", Effect: "deny",
+		Priority: 100, ConditionsJSON: "{}",
+	}); err != nil {
+		t.Fatalf("SaveAccessPolicy() error = %v", err)
+	}
+	response := apiRequest(service.Handler(), http.MethodGet, "/api/v1/audit", nil, true)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("audit request with explicit deny status = %d, want 403; body=%s", response.Code, response.Body.String())
+	}
+}
