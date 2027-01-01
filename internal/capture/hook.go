@@ -95,7 +95,7 @@ func ServeProcessHookWithApproval(
 		case "hook.hello":
 			if err := writeRPCResult(writer, request.ID, map[string]any{
 				"ok": true, "name": "pico-personal", "version": 1,
-				"modes": []string{"observe", "tool", "approve"},
+				"protocol_version": 1, "modes": []string{"observe", "tool", "approve"},
 			}); err != nil {
 				return err
 			}
@@ -114,12 +114,16 @@ func ServeProcessHookWithApproval(
 			// stage side-effect-free so a one-use grant is not consumed twice.
 			var payload beforeToolPayload
 			result := toolPolicyResult{Action: "continue"}
-			if err := json.Unmarshal(request.Params, &payload); err != nil || strings.TrimSpace(payload.Tool) == "" {
+			decodeErr := json.Unmarshal(request.Params, &payload)
+			if decodeErr == nil {
+				normalizeToolPayload(&payload)
+			}
+			if decodeErr != nil || strings.TrimSpace(payload.Tool) == "" {
 				result = toolPolicyResult{Action: "deny_tool", Reason: "Invalid tool request; operation blocked."}
 			}
 			if request.ID != 0 {
 				if err := writeRPCResult(writer, request.ID, map[string]any{
-					"action": result.Action, "reason": result.Reason,
+					"action": result.Action, "reason": result.Reason, "args": payload.Arguments,
 				}); err != nil {
 					return err
 				}
@@ -128,7 +132,11 @@ func ServeProcessHookWithApproval(
 			var payload beforeToolPayload
 			approved := false
 			reason := "Tool approval policy is unavailable; operation blocked."
-			if err := json.Unmarshal(request.Params, &payload); err != nil || strings.TrimSpace(payload.Tool) == "" {
+			decodeErr := json.Unmarshal(request.Params, &payload)
+			if decodeErr == nil {
+				normalizeToolPayload(&payload)
+			}
+			if decodeErr != nil || strings.TrimSpace(payload.Tool) == "" {
 				reason = "Invalid approval request; operation blocked."
 				logWriter.Printf("decode approve_tool request: blocked")
 			} else if engine == nil {
@@ -145,7 +153,7 @@ func ServeProcessHookWithApproval(
 			}
 			if request.ID != 0 {
 				if err := writeRPCResult(writer, request.ID, map[string]any{
-					"approved": approved, "reason": reason,
+					"approved": approved, "allow": approved, "reason": reason,
 				}); err != nil {
 					return err
 				}
