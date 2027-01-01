@@ -26,8 +26,8 @@ type Keyring struct {
 // NewKeyring creates an in-memory keyring from a 32-byte master key.
 func NewKeyring(keyID string, masterKey []byte) (*Keyring, error) {
 	keyID = strings.TrimSpace(keyID)
-	if keyID == "" {
-		return nil, errors.New("encryption key ID is required")
+	if keyID == "" || strings.ContainsAny(keyID, "\\r\\n") {
+		return nil, errors.New("encryption key ID is required and must be a single line")
 	}
 	if len(masterKey) != 32 {
 		return nil, fmt.Errorf("AES-256 master key must contain 32 bytes, got %d", len(masterKey))
@@ -113,8 +113,16 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 		return nil, fmt.Errorf("create master key directory: %w", err)
 	}
 
-	key, err := readKeyFile(absolute)
+	keyID = strings.TrimSpace(keyID)
+	if keyID == "" || strings.ContainsAny(keyID, "\\r\\n") {
+		return nil, errors.New("encryption key ID is required and must be a single line")
+	}
+
+	key, storedKeyID, err := readKeyFile(absolute)
 	if err == nil {
+		if storedKeyID != keyID {
+			return nil, fmt.Errorf("master key file uses key ID %q, requested %q", storedKeyID, keyID)
+		}
 		return NewKeyring(keyID, key)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
@@ -129,9 +137,12 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 	file, err := os.OpenFile(absolute, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		// Another process may have initialized the key at the same time.
-		existing, readErr := readKeyFile(absolute)
+		existing, storedKeyID, readErr := readKeyFile(absolute)
 		if readErr != nil {
 			return nil, readErr
+		}
+		if storedKeyID != keyID {
+			return nil, fmt.Errorf("master key file uses key ID %q, requested %q", storedKeyID, keyID)
 		}
 		return NewKeyring(keyID, existing)
 	}
@@ -158,19 +169,19 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 	return NewKeyring(keyID, key)
 }
 
-func readKeyFile(path string) ([]byte, error) {
+func readKeyFile(path string) ([]byte, string, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("master key path must not be a symbolic link")
+		return nil, "", errors.New("master key path must not be a symbolic link")
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("master key path must be a regular file")
+		return nil, "", errors.New("master key path must be a regular file")
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("master key file permissions are too broad (%04o); expected 0600 or stricter", info.Mode().Perm())
+		return nil, "", fmt.Errorf("master key file permissions are too broad (%04o); expected 0600 or stricter", info.Mode().Perm())
 	}
 
 	raw, err := os.ReadFile(path)
