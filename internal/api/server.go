@@ -1002,6 +1002,11 @@ func safeAuditIdentifier(value string) string {
 	if value == "" || len(value) > 128 {
 		return ""
 	}
+	sanitized := security.SanitizeText(value)
+	if sanitized.SecretRedacted || sanitized.Sensitive {
+		return ""
+	}
+	value = sanitized.Text
 	for _, r := range value {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
 			(r >= '0' && r <= '9') || strings.ContainsRune("_-.:/", r) {
