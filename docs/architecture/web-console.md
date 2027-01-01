@@ -1,0 +1,51 @@
+# Web console
+
+## Production
+
+The Go API serves the compiled Preact application from its embedded static assets at the root path:
+
+~~~sh
+go run ./cmd/pico-personal api serve
+~~~
+
+Open `http://127.0.0.1:8787/`. The static shell is public so the browser can display the token-entry page. It contains no private data. All data and mutation routes remain under `/api/v1/` and require the owner bearer token.
+
+The browser keeps the bearer token in Preact component state only. It is not written to localStorage, sessionStorage, cookies, URLs or IndexedDB. Reloading the page or closing the tab discards the token; the owner enters it again from the local token file. The console uses same-origin API calls; CORS is not enabled.
+
+The first console increment includes:
+- overview counts and recent activity;
+- document listing and Markdown document creation;
+- task listing, creation and completion;
+- lexical search across documents, tasks and attachment metadata;
+- filtered audit history with the API's redacted response fields.
+
+The UI does not expose credential values, permanent deletion, sensitive exports or other high-impact operations. Those remain in the local CLI/policy-controlled paths.
+
+## Development
+
+Start the Go API in one terminal:
+
+~~~sh
+go run ./cmd/pico-personal api serve
+~~~
+
+Then start Vite in another terminal:
+
+~~~sh
+cd web
+npm install
+npm run dev
+~~~
+
+Vite binds to loopback and proxies `/api/*` to `http://127.0.0.1:8787`, so the browser still uses a same-origin development server. The API bearer token is entered in the UI and remains in memory.
+
+Check types and build the static assets:
+
+~~~sh
+npm run typecheck
+npm run build
+~~~
+
+The build output is written to `internal/api/web/dist`. The Go package embeds the placeholder HTML committed there for Go-only local test runs; production builds and CI run the Vite build first, replacing it with the compiled application bundle.
+
+Use Node.js 22 or newer for the current Vite toolchain. The CI workflow builds the frontend before running Go tests and vet, so the resulting binary contains the same web bundle that was typechecked and built in the workflow.

@@ -53,11 +53,12 @@
 
 - [x] Add a loopback-first authenticated Go HTTP API for documents, tasks, search, daily logs and attachments; enforce owner policy and audit decisions.
 - [ ] Reuse appropriate PicoClaw launcher/backend capabilities.
-- [ ] Build a Preact + TypeScript application with Vite.
-- [ ] Add configuration, memory, history, documents and database views.
+- [x] Build an initial Preact + TypeScript console with Vite (overview, documents, tasks, search and audit).
+- [ ] Add configuration, memory, history, full document editing and database administration views.
+- [x] Add initial lexical search view to the owner console.
 - [ ] Add search across permitted data and admin-only encrypted search.
 - [ ] Add health, backup and restore controls.
-- [ ] Keep frontend assets embedded in the Go binary if practical.
+- [x] Embed the compiled frontend assets in the Go binary.
 
 ## Release gates
 
