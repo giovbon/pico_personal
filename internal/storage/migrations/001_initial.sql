@@ -6,7 +6,7 @@ CREATE TABLE conversations (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL,
     external_chat_ref TEXT NOT NULL,
-    external_thread_ref TEXT,
+    external_thread_ref TEXT NOT NULL DEFAULT '',
     title TEXT,
     classification TEXT NOT NULL DEFAULT 'normal'
         CHECK(classification IN ('normal', 'sensitive')),
