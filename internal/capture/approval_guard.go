@@ -23,6 +23,7 @@ func (r *Recorder) AuthorizeTool(
 	if r == nil || r.db == nil || r.keyring == nil || engine == nil {
 		return false, "tool approval policy is not initialized", errors.New("tool approval policy is not initialized")
 	}
+	normalizeToolPayload(&payload)
 	request, operation, err := r.buildToolPolicyRequest(ctx, payload)
 	if err != nil {
 		return false, "tool request could not be verified", err
@@ -100,4 +101,18 @@ func (r *Recorder) buildToolPolicyRequest(
 		OperationDigest: policy.ComputeOperationDigest(canonical),
 		ConversationID: conversationID, TurnID: turnRef,
 	}, canonical, nil
+}
+
+// normalizeToolPayload accepts both legacy process-hook fields (tool/arguments)
+// and the current PicoClaw documentation fields (name/args).
+func normalizeToolPayload(payload *beforeToolPayload) {
+	if payload == nil {
+		return
+	}
+	if strings.TrimSpace(payload.Tool) == "" {
+		payload.Tool = payload.Name
+	}
+	if payload.Arguments == nil {
+		payload.Arguments = payload.Args
+	}
 }
