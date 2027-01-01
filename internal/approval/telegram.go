@@ -143,7 +143,14 @@ func (b *TelegramBot) dispatchPending(ctx context.Context, diagnostics *log.Logg
 		}
 		message, err := b.buildApprovalMessage(request)
 		if err != nil {
-			diagnostics.Printf("could not decrypt approval request %s; no message was sent", request.ID)
+			auditID, auditErr := randomID("audit_")
+			if auditErr == nil {
+				_, auditErr = b.db.CancelApprovalRequest(ctx, request.ID, auditID, time.Now().UTC())
+			}
+			diagnostics.Printf("approval request %s could not be safely previewed and remains blocked", request.ID)
+			if auditErr != nil {
+				diagnostics.Printf("could not close unpreviewable approval request %s", request.ID)
+			}
 			continue
 		}
 		var sent telegramMessage
