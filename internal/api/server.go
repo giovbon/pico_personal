@@ -952,10 +952,10 @@ func parseAuditTime(value string) (*time.Time, error) {
 
 func mapAuditEntry(entry storage.AuditEntry) auditResponse {
 	details := safeAuditDetails(entry.DetailsJSON)
-	classification := details["classification"]
+	classification := auditEntryClassification(entry.DetailsJSON)
 	resourceID := ""
 	destination := ""
-	if classification == "" || classification == "normal" {
+	if classification == "normal" {
 		resourceID = safeAuditIdentifier(entry.ResourceID)
 		destination = safeAuditText(entry.Destination)
 	}
@@ -977,6 +977,23 @@ func mapAuditEntry(entry storage.AuditEntry) auditResponse {
 		OperationDigest: digest,
 		CreatedAt: entry.CreatedAt.UTC(),
 		Details: details,
+	}
+}
+
+func auditEntryClassification(raw string) string {
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded == nil {
+		return ""
+	}
+	classification, ok := decoded["classification"].(string)
+	if !ok {
+		return ""
+	}
+	switch classification {
+	case "normal", "sensitive", "secret":
+		return classification
+	default:
+		return ""
 	}
 }
 
