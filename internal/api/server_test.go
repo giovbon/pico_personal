@@ -112,7 +112,7 @@ func TestTokenFileIsGeneratedWithOwnerOnlyPermissions(t *testing.T) {
 }
 
 func TestDocumentsTasksAndPolicyProtectedSecretRecords(t *testing.T) {
-	service, db, _ := newAPITestServer(t)
+	service, db, keyring := newAPITestServer(t)
 	handler := service.Handler()
 
 	createDocument := apiRequest(handler, http.MethodPost, "/api/v1/documents",
@@ -199,7 +199,7 @@ func TestDocumentsTasksAndPolicyProtectedSecretRecords(t *testing.T) {
 }
 
 func TestSensitiveContentCanBeReadLocallyButIsEncryptedAtRest(t *testing.T) {
-	service, db, keyring := newAPITestServer(t)
+	service, db, _ := newAPITestServer(t)
 	handler := service.Handler()
 	response := apiRequest(handler, http.MethodPost, "/api/v1/documents",
 		strings.NewReader(`{"title":"Private note","folder":"private","content":"personal sensitive text","classification":"sensitive"}`), true)
