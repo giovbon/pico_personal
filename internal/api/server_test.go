@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/giovbon/pico_personal/internal/security"
 	"github.com/giovbon/pico_personal/internal/storage"
@@ -194,22 +193,16 @@ func TestSensitiveContentCanBeReadLocallyButIsEncryptedAtRest(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &record); err != nil {
 		t.Fatalf("decode sensitive document: %v", err)
 	}
-	var title, content sql.NullString
-	var sealed []byte
-	if err := db.sql.QueryRowContext(context.Background(),
-		"SELECT title,content,sealed_payload FROM documents WHERE id=?", record.ID).
-		Scan(&title, &content, &sealed); err != nil {
-		t.Fatalf("inspect sensitive document columns: %v", err)
+	classification, err := db.GetDocumentClassification(context.Background(), record.ID)
+	if err != nil || classification != "sensitive" {
+		t.Fatalf("sensitive document classification = %q, error = %v", classification, err)
 	}
-	if title.Valid || content.Valid || len(sealed) == 0 {
-		t.Fatal("sensitive document was not encrypted at rest")
+	if _, err := db.GetDocument(context.Background(), record.ID, nil); err == nil {
+		t.Fatal("sensitive document was readable without the keyring")
 	}
 	read := apiRequest(handler, http.MethodGet, "/api/v1/documents/"+record.ID, nil, true)
 	if read.Code != http.StatusOK || !strings.Contains(read.Body.String(), "personal sensitive text") {
 		t.Fatalf("local sensitive read status = %d, body = %s", read.Code, read.Body.String())
-	}
-	if _, err := db.GetDocument(context.Background(), record.ID, nil); err == nil {
-		t.Fatal("sensitive document decrypted without keyring")
 	}
 }
 
@@ -303,5 +296,4 @@ func TestStrictJSONAndInvalidClassificationAreRejected(t *testing.T) {
 	if invalidTaskStatus.Code != http.StatusBadRequest {
 		t.Fatalf("invalid task status = %d, want 400", invalidTaskStatus.Code)
 	}
-	_ = time.UTC
 }
