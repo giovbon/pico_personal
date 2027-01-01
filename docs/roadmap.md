@@ -38,7 +38,8 @@
 
 ## Milestone 4 — Privacy and tools
 
-- [ ] Implement authenticated encryption for sensitive payloads.
+- [x] Implement the local AES-256-GCM keyring and master-key initialization.
+- [ ] Integrate authenticated encryption into sensitive/secret persistence services.
 - [ ] Implement Policy Engine and scoped approval grants.
 - [ ] Add Telegram approval flow with operation digest and expiry.
 - [ ] Add credential reference/injection boundary.
