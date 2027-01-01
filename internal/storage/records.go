@@ -231,13 +231,17 @@ func (db *DB) InsertToolRun(ctx context.Context, input ToolRunInput, keyring *se
 	}
 
 	now := time.Now().UTC()
-	if input.FinishedAt.IsZero() {
+	if input.FinishedAt.IsZero() && input.Status != "running" {
 		input.FinishedAt = now
 	}
 	if input.StartedAt.IsZero() {
-		input.StartedAt = input.FinishedAt
+		if input.FinishedAt.IsZero() {
+			input.StartedAt = now
+		} else {
+			input.StartedAt = input.FinishedAt
+		}
 	}
-	if input.FinishedAt.Before(input.StartedAt) {
+	if !input.FinishedAt.IsZero() && input.FinishedAt.Before(input.StartedAt) {
 		return errors.New("tool run finish time cannot be before start time")
 	}
 
@@ -297,6 +301,13 @@ func nullableString(value string) any {
 		return nil
 	}
 	return value
+}
+
+func nullableTime(value time.Time) any {
+	if value.IsZero() {
+		return nil
+	}
+	return value.UTC().Format(time.RFC3339Nano)
 }
 
 func nullableBytes(value []byte) any {
