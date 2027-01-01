@@ -159,10 +159,18 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 		return nil, fmt.Errorf("create master key file: %w", err)
 	}
 
-	encoded := keyFileHeader + "\n" + keyID + "\n" + base64.StdEncoding.EncodeToString(key) + "\n"
-	if _, err := io.WriteString(file, encoded); err != nil {
+	encoded := make([]byte, 0, len(keyFileHeader)+len(keyID)+48)
+	encoded = append(encoded, keyFileHeader...)
+	encoded = append(encoded, '\n')
+	encoded = append(encoded, keyID...)
+	encoded = append(encoded, '\n')
+	encoded = base64.StdEncoding.AppendEncode(encoded, key)
+	encoded = append(encoded, '\n')
+	if _, err := file.Write(encoded); err != nil {
+		wipe(encoded)
 		_ = file.Close()
 		_ = os.Remove(absolute)
+		wipe(key)
 		return nil, fmt.Errorf("write master key file: %w", err)
 	}
 	wipe(encoded)
