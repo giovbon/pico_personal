@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/giobon/pico_personal/internal/policy"
 	"log"
 )
 
@@ -34,6 +36,20 @@ type rpcError struct {
 // ServeProcessHook implements the PicoClaw JSON-RPC-over-stdio process-hook
 // protocol. Protocol output is written only to stdout; diagnostics go to stderr.
 func ServeProcessHook(ctx context.Context, recorder *Recorder, input io.Reader, output io.Writer, diagnostics io.Writer) error {
+	return ServeProcessHookWithPolicy(ctx, recorder, nil, input, output, diagnostics)
+}
+
+// ServeProcessHookWithPolicy runs the stdio process hook and optionally enforces
+// tool policy before PicoClaw starts a tool. A nil engine preserves observer-only
+// behavior for tests and explicitly non-enforcing deployments.
+func ServeProcessHookWithPolicy(
+	ctx context.Context,
+	recorder *Recorder,
+	engine *policy.Engine,
+	input io.Reader,
+	output io.Writer,
+	diagnostics io.Writer,
+) error {
 	if recorder == nil {
 		return errors.New("capture recorder is required")
 	}
@@ -76,10 +92,35 @@ func ServeProcessHook(ctx context.Context, recorder *Recorder, input io.Reader, 
 				logWriter.Printf("persist runtime event %q: %v", event.Kind, err)
 			}
 		case "hook.before_tool":
-			// InterceptTool enables both before and after callbacks in PicoClaw.
-			// This observer never modifies or approves tool calls.
+			// PicoClaw's InterceptTool option enables both before and after callbacks.
+			// Evaluate policy here, before any tool arguments are executed.
+			result := toolPolicyResult{Action: "continue"}
+			if engine != nil {
+				var payload beforeToolPayload
+				if err := json.Unmarshal(request.Params, &payload); err != nil {
+					result = toolPolicyResult{
+						Action: "deny_tool",
+						Reason: "Invalid tool request; operation blocked by policy.",
+					}
+					logWriter.Printf("decode before_tool request: blocked")
+				} else {
+					evaluated, err := recorder.EvaluateBeforeTool(ctx, engine, payload)
+					if err != nil {
+						result = toolPolicyResult{
+							Action: "deny_tool",
+							Reason: "Policy evaluation failed; operation blocked.",
+						}
+						logWriter.Printf("policy evaluation failed for tool %q: blocked", payload.Tool)
+					} else {
+						result = evaluated
+					}
+				}
+			}
 			if request.ID != 0 {
-				if err := writeRPCResult(writer, request.ID, map[string]any{"action": "continue"}); err != nil {
+				if err := writeRPCResult(writer, request.ID, map[string]any{
+					"action": result.Action,
+					"reason": result.Reason,
+				}); err != nil {
 					return err
 				}
 			}
