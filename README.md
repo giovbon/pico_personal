@@ -59,6 +59,8 @@ go run ./cmd/pico-personal security init-key
 go run ./cmd/pico-personal hook
 go run ./cmd/pico-personal approvals serve
 go run ./cmd/pico-personal api serve
+go run ./cmd/pico-personal capture status
+go run ./cmd/pico-personal capture retry
 ```
 
 The default database location is under the user's local application data directory. Set `PICO_PERSONAL_DB` to override it. The master key is stored outside SQLite under the user's configuration directory; set `PICO_PERSONAL_KEY_FILE` to override that path. Back up the key securely: encrypted records cannot be recovered without it. The key file and its parent directory must not be readable by group/others on Unix-like systems. Runtime settings and structured logging are centralized; see the [configuration guide](docs/architecture/configuration.md).
@@ -75,4 +77,5 @@ Document/task/attachment services are exposed through an authenticated local HTT
 - [PicoClaw and tool integration](docs/architecture/integrations.md)
 - [Implementation roadmap](docs/roadmap.md)
 - [Configuration and structured logging](docs/architecture/configuration.md)
+- [Capture health and retries](docs/architecture/capture-operations.md)
 - [Architecture decisions](docs/decisions/)

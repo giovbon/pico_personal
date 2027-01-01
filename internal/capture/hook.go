@@ -113,8 +113,11 @@ func ServeProcessHookWithApproval(
 				logWriter.Printf("decode runtime event: %v", err)
 				continue
 			}
-			if err := recorder.RecordRuntimeEvent(ctx, event); err != nil {
-				logWriter.Printf("persist runtime event %q: %v", event.Kind, err)
+			queued, err := recorder.RecordRuntimeEventTracked(ctx, event)
+			if err != nil {
+				logWriter.Printf("runtime event capture failed and retry could not be queued")
+			} else if queued {
+				logWriter.Printf("runtime event capture deferred to encrypted retry queue")
 			}
 		case "hook.before_tool":
 			// before_tool is not an authorization boundary: PicoClaw invokes the
@@ -177,8 +180,9 @@ func ServeProcessHookWithApproval(
 				continue
 			}
 			normalizeAfterToolPayload(&payload)
-			if err := recorder.RecordAfterTool(ctx, payload); err != nil {
-				logWriter.Printf("persist after_tool result: blocked")
+			queued, captureErr := recorder.RecordAfterToolTracked(ctx, payload)
+			if captureErr != nil || queued {
+				logWriter.Printf("after_tool result was withheld because capture is pending")
 				if err := writeRPCResult(writer, request.ID, withheldToolResult("Tool output could not be safely recorded and was withheld.", payload.Result != nil && payload.Result.Async)); err != nil {
 					return err
 				}

@@ -15,7 +15,7 @@
 - [x] Capture messages, runtime turn boundaries, tool calls and results.
 - [x] Add idempotency and replay tests.
 - [x] Add redaction and classification before persistence.
-- [ ] Provide capture health and retry visibility.
+- [x] Add encrypted durable capture failure queue, bounded retries, leases, terminal failure visibility and operator requeue commands.
 
 ## Milestone 2 — Documents and tasks
 

@@ -379,3 +379,171 @@ func (r *Recorder) ensureConversation(
 	})
 }
 
+// CaptureRetryResult summarizes retry work without exposing event payloads or raw errors.
+type CaptureRetryResult struct {
+	Claimed int
+	Succeeded int
+	Rescheduled int
+	Failed int
+}
+
+// RecordRuntimeEventTracked persists a failed runtime event in the encrypted retry
+// queue. A queued event is not considered captured until a retry actually succeeds.
+func (r *Recorder) RecordRuntimeEventTracked(ctx context.Context, event RuntimeEvent) (bool, error) {
+	if r == nil || r.db == nil || r.keyring == nil {
+		return false, errors.New("capture recorder is not initialized")
+	}
+	failureID, err := r.captureFailureID("runtime_event", event.ID, event)
+	if err != nil {
+		return false, err
+	}
+	if err := r.RecordRuntimeEvent(ctx, event); err == nil {
+		if err := r.db.ResolveCaptureFailure(ctx, failureID); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return false, fmt.Errorf("encode failed runtime event for retry: %w", err)
+	}
+	if err := r.db.SaveCaptureFailure(ctx, storage.CaptureFailureInput{
+		ID: failureID, EventKind: "runtime_event", Payload: payload,
+		LastErrorCode: "runtime_event_persist_failed",
+		NextAttemptAt: time.Now().UTC().Add(10 * time.Second),
+	}, r.keyring); err != nil {
+		return false, fmt.Errorf("runtime event failed and retry could not be queued: %w", err)
+	}
+	return true, nil
+}
+
+// RecordAfterToolTracked persists a failed after_tool event encrypted. The
+// caller must continue withholding the result while it is queued for capture.
+func (r *Recorder) RecordAfterToolTracked(ctx context.Context, payload afterToolPayload) (bool, error) {
+	if r == nil || r.db == nil || r.keyring == nil {
+		return false, errors.New("capture recorder is not initialized")
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return false, fmt.Errorf("encode failed after_tool payload: %w", err)
+	}
+	failureID, err := r.captureFailureID("after_tool", string(encoded), payload)
+	if err != nil {
+		return false, err
+	}
+	if err := r.RecordAfterTool(ctx, payload); err == nil {
+		if err := r.db.ResolveCaptureFailure(ctx, failureID); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	if err := r.db.SaveCaptureFailure(ctx, storage.CaptureFailureInput{
+		ID: failureID, EventKind: "after_tool", Payload: encoded,
+		LastErrorCode: "after_tool_persist_failed",
+		NextAttemptAt: time.Now().UTC().Add(10 * time.Second),
+	}, r.keyring); err != nil {
+		return false, fmt.Errorf("after_tool capture failed and retry could not be queued: %w", err)
+	}
+	return true, nil
+}
+
+func (r *Recorder) captureFailureID(kind, preferredID string, payload any) (string, error) {
+	identity := strings.TrimSpace(preferredID)
+	if identity == "" {
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return "", fmt.Errorf("encode capture failure identity: %w", err)
+		}
+		identity = string(encoded)
+	}
+	token, err := r.keyring.Token("capture-failure:"+kind, identity)
+	if err != nil {
+		return "", err
+	}
+	return "cap_" + token, nil
+}
+
+// RetryPendingCaptureFailures replays due runtime_event and after_tool writes.
+// The original payload remains encrypted at rest and is removed once persisted.
+func (r *Recorder) RetryPendingCaptureFailures(ctx context.Context, limit, maxAttempts int) (CaptureRetryResult, error) {
+	if r == nil || r.db == nil || r.keyring == nil {
+		return CaptureRetryResult{}, errors.New("capture recorder is not initialized")
+	}
+	if maxAttempts <= 0 {
+		maxAttempts = 5
+	}
+	claimed, err := r.db.ClaimDueCaptureFailures(ctx, time.Now().UTC(), 2*time.Minute, limit, r.keyring)
+	if err != nil {
+		return CaptureRetryResult{}, err
+	}
+	result := CaptureRetryResult{Claimed: len(claimed)}
+	for _, failure := range claimed {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		var replayErr error
+		switch failure.EventKind {
+		case "runtime_event":
+			var event RuntimeEvent
+			if err := json.Unmarshal(failure.Payload, &event); err != nil {
+				replayErr = errors.New("invalid_runtime_event_payload")
+			} else {
+				replayErr = r.RecordRuntimeEvent(ctx, event)
+			}
+		case "after_tool":
+			var payload afterToolPayload
+			if err := json.Unmarshal(failure.Payload, &payload); err != nil {
+				replayErr = errors.New("invalid_after_tool_payload")
+			} else {
+				replayErr = r.RecordAfterTool(ctx, payload)
+			}
+		default:
+			replayErr = errors.New("unsupported_capture_event_kind")
+		}
+
+		if replayErr == nil {
+			if err := r.db.FinishCaptureFailure(ctx, failure.ID, true, "", time.Time{}, maxAttempts); err != nil {
+				return result, fmt.Errorf("complete capture retry: %w", err)
+			}
+			result.Succeeded++
+			continue
+		}
+
+		next := time.Now().UTC().Add(captureRetryBackoff(failure.Attempts))
+		errorCode := "capture_retry_failed"
+		switch replayErr.Error() {
+		case "invalid_runtime_event_payload":
+			errorCode = "invalid_runtime_event_payload"
+		case "invalid_after_tool_payload":
+			errorCode = "invalid_after_tool_payload"
+		case "unsupported_capture_event_kind":
+			errorCode = "unsupported_capture_event_kind"
+		}
+		attemptLimit := maxAttempts
+		terminalPayloadError := errorCode == "invalid_runtime_event_payload" ||
+			errorCode == "invalid_after_tool_payload" || errorCode == "unsupported_capture_event_kind"
+		if terminalPayloadError {
+			attemptLimit = 1
+		}
+		if err := r.db.FinishCaptureFailure(ctx, failure.ID, false, errorCode, next, attemptLimit); err != nil {
+			return result, fmt.Errorf("reschedule capture retry: %w", err)
+		}
+		if failure.Attempts >= attemptLimit {
+			result.Failed++
+		} else {
+			result.Rescheduled++
+		}
+	}
+	return result, nil
+}
+
+func captureRetryBackoff(attempt int) time.Duration {
+	delay := 5 * time.Second
+	for i := 1; i < attempt && delay < 15*time.Minute; i++ {
+		delay *= 2
+	}
+	if delay > 15*time.Minute {
+		return 15 * time.Minute
+	}
+	return delay
+}
