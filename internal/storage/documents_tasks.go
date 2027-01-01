@@ -46,6 +46,7 @@ type DocumentRecord struct {
 type DocumentFilter struct {
 	Folder string
 	IncludeDeleted bool
+	ExcludeSecret bool
 	Limit int
 	Offset int
 }
@@ -209,8 +210,8 @@ func (db *DB) ListDocuments(ctx context.Context, filter DocumentFilter, keyring 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.sql.QueryContext(ctx, "SELECT "+documentColumns+" FROM documents WHERE (?='' OR folder=?) AND (?=1 OR deleted_at IS NULL) ORDER BY updated_at DESC,id LIMIT ? OFFSET ?",
-		filter.Folder, filter.Folder, boolInt(filter.IncludeDeleted), limit, offset)
+	rows, err := db.sql.QueryContext(ctx, "SELECT "+documentColumns+" FROM documents WHERE (?='' OR folder=?) AND (?=1 OR deleted_at IS NULL) AND (?=0 OR classification <> 'secret') ORDER BY updated_at DESC,id LIMIT ? OFFSET ?",
+		filter.Folder, filter.Folder, boolInt(filter.IncludeDeleted), boolInt(filter.ExcludeSecret), limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list documents: %w", err)
 	}
@@ -299,6 +300,7 @@ type TaskRecord struct {
 
 type TaskFilter struct {
 	Status string
+	ExcludeSecret bool
 	Limit int
 	Offset int
 }
@@ -407,8 +409,8 @@ func (db *DB) ListTasks(ctx context.Context, filter TaskFilter, keyring *securit
 	}
 	limit, offset, err := normalizeContentPage(filter.Limit, filter.Offset)
 	if err != nil { return nil, err }
-	rows, err := db.sql.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks WHERE (?='' OR status=?) ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END,due_at,created_at DESC LIMIT ? OFFSET ?",
-		filter.Status, filter.Status, limit, offset)
+	rows, err := db.sql.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks WHERE (?='' OR status=?) AND (?=0 OR classification <> 'secret') ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END,due_at,created_at DESC LIMIT ? OFFSET ?",
+		filter.Status, filter.Status, boolInt(filter.ExcludeSecret), limit, offset)
 	if err != nil { return nil, fmt.Errorf("list tasks: %w", err) }
 	defer rows.Close()
 	records := make([]TaskRecord, 0)
