@@ -259,8 +259,6 @@ func (e *Engine) defaultDecision(request Request) Decision {
 			return Decision{Effect: EffectAllow, Allowed: true, Reason: "trusted local administration is allowed"}
 		}
 		return Decision{Effect: EffectDeny, Reason: "local writes require an authenticated owner"}
-	case ActionToolExecute:
-		return Decision{Effect: EffectAllow, Allowed: true, Reason: "normal data is allowed for this action"}
 	case ActionToolWrite, ActionDestructiveAction, ActionExport, ActionRevealSecret:
 		return Decision{Effect: EffectApproval, RequiresApproval: true, Reason: "this action requires explicit confirmation"}
 	default:
