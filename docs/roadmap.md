@@ -1,0 +1,66 @@
+# Implementation roadmap
+
+## Milestone 0 — Foundation
+
+- [x] Define product scope and core architecture.
+- [x] Define initial SQLite entities and privacy classifications.
+- [ ] Create Go module and migration runner.
+- [ ] Verify migrations and FTS5 behavior in CI.
+- [ ] Add configuration and structured logging.
+
+## Milestone 1 — Reliable capture
+
+- [ ] Implement PicoClaw process-hook adapter.
+- [ ] Correlate events using session key, turn ID and iteration.
+- [ ] Capture messages, runtime turn boundaries, tool calls and results.
+- [ ] Add idempotency and replay tests.
+- [ ] Add redaction and classification before persistence.
+- [ ] Provide capture health and retry visibility.
+
+## Milestone 2 — Documents and tasks
+
+- [ ] Implement Markdown document CRUD in SQLite.
+- [ ] Implement attachment storage with checksum verification.
+- [ ] Implement task CRUD and daily log workflows.
+- [ ] Add compatibility mappings for the supplied tools.yaml.
+- [ ] Add import/export for Markdown and attachments.
+- [ ] Make SilverBullet integration optional.
+
+## Milestone 3 — Memory and search
+
+- [ ] Implement memory lifecycle and provenance.
+- [ ] Implement FTS5 search.
+- [ ] Integrate local embedding generation.
+- [ ] Benchmark FP16 versus FP32 and compare retrieval quality.
+- [ ] Implement hybrid ranking and temporal filtering.
+- [ ] Implement bounded context assembly and per-turn reuse.
+- [ ] Add pending-memory review.
+
+## Milestone 4 — Privacy and tools
+
+- [ ] Implement authenticated encryption for sensitive payloads.
+- [ ] Implement Policy Engine and scoped approval grants.
+- [ ] Add Telegram approval flow with operation digest and expiry.
+- [ ] Add credential reference/injection boundary.
+- [ ] Add audit views and redaction tests.
+
+## Milestone 5 — Web application
+
+- [ ] Reuse appropriate PicoClaw launcher/backend capabilities.
+- [ ] Build a Preact + TypeScript application with Vite.
+- [ ] Add configuration, memory, history, documents and database views.
+- [ ] Add search across permitted data and admin-only encrypted search.
+- [ ] Add health, backup and restore controls.
+- [ ] Keep frontend assets embedded in the Go binary if practical.
+
+## Release gates
+
+A milestone is not complete merely because code compiles. It must have automated tests for:
+- data correctness and migration safety;
+- event idempotency;
+- temporal memory behavior;
+- policy enforcement and secret non-disclosure;
+- FTS5 and vector retrieval;
+- backup/restore integrity;
+- ARM64 build compatibility;
+- interaction latency and token-context size.
