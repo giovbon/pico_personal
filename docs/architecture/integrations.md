@@ -75,7 +75,8 @@ Example configuration fragment:
   "hooks": {
     "enabled": true,
     "defaults": {
-      "approval_timeout_ms": 100000
+      "approval_timeout_ms": 100000,
+      "interceptor_timeout_ms": 100000
     },
     "processes": {
       "pico-personal": {
@@ -118,7 +119,7 @@ Start the service alongside PicoClaw:
 pico-personal approvals serve
 ```
 
-The hook waits up to 90 seconds by default. Set `PICO_PERSONAL_APPROVAL_WAIT` to a Go duration such as `60s` or `90s` to change it. Keep the PicoClaw `approval_timeout_ms` larger than this wait (the example uses 100 seconds) so the outer runtime does not time out first.
+The hook waits up to 90 seconds by default. Set `PICO_PERSONAL_APPROVAL_WAIT` to a Go duration such as `60s` or `90s` to change it. Keep both PicoClaw `approval_timeout_ms` and `interceptor_timeout_ms` larger than this wait (the example uses 100 seconds): pre-execution approvals run in the approver stage, while post-execution disclosure approvals wait inside the `after_tool` interceptor.
 
 When a policy decision requires approval, PicoPersonal stores the exact operation payload encrypted with AES-256-GCM, sends a private Telegram message with the tool, action and arguments, and adds one-use Approve/Reject buttons. The callback contains only an opaque request ID. The bot validates both the numeric sender ID and the private chat ID against the configured owner. Approval is accepted only while the request is pending and before expiry.
 
