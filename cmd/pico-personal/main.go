@@ -507,8 +507,13 @@ func buildCredentialProcessEnvironment(parent []string, credentials map[string][
 		if err := storage.ValidateCredentialEnvironmentName(name); err != nil {
 			return nil, fmt.Errorf("invalid stored credential environment name: %w", err)
 		}
-		if len(value) == 0 || len(value) > 64<<10 || strings.IndexByte(string(value), 0) >= 0 {
+		if len(value) == 0 || len(value) > 64<<10 {
 			return nil, fmt.Errorf("stored credential %q has an invalid value", name)
+		}
+		for _, b := range value {
+			if b == 0 {
+				return nil, fmt.Errorf("stored credential %q has an invalid value", name)
+			}
 		}
 		child[name] = string(value)
 	}
