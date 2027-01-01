@@ -42,21 +42,9 @@ func RedactSecrets(input string) (string, bool) {
 	text := input
 	redacted := false
 
-	text = credentialAssignmentPattern.ReplaceAllStringFunc(text, func(match string) string {
-		parts := credentialAssignmentPattern.FindStringSubmatch(match)
-		if len(parts) != 4 {
-			return match
-		}
-		redacted = true
-		value := "[REDACTED]"
-		if strings.HasPrefix(parts[3], "\"") {
-			value = "\"[REDACTED]\""
-		} else if strings.HasPrefix(parts[3], "'") {
-			value = "'[REDACTED]'"
-		}
-		return parts[1] + parts[2] + value
-	})
-
+	// Remove recognizable token formats first. In particular, a Bearer token
+	// following an Authorization field must be removed as a single value before
+	// the generic key/value pass runs.
 	patterns := []*regexp.Regexp{
 		bearerTokenPattern,
 		openAITokenPattern,
@@ -72,6 +60,21 @@ func RedactSecrets(input string) (string, bool) {
 			redacted = true
 		}
 	}
+
+	text = credentialAssignmentPattern.ReplaceAllStringFunc(text, func(match string) string {
+		parts := credentialAssignmentPattern.FindStringSubmatch(match)
+		if len(parts) != 4 {
+			return match
+		}
+		redacted = true
+		value := "[REDACTED]"
+		if strings.HasPrefix(parts[3], "\"") {
+			value = "\"[REDACTED]\""
+		} else if strings.HasPrefix(parts[3], "'") {
+			value = "'[REDACTED]'"
+		}
+		return parts[1] + parts[2] + value
+	})
 	return text, redacted
 }
 
