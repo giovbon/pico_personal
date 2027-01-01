@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/giovbon/pico_personal/internal/policy"
 	"github.com/giovbon/pico_personal/internal/security"
 	"github.com/giovbon/pico_personal/internal/storage"
 )
@@ -300,5 +301,149 @@ func TestRecordRuntimeEventRejectsAccountOnlyIdentity(t *testing.T) {
 	}
 	if err := recorder.RecordRuntimeEvent(context.Background(), event); err == nil {
 		t.Fatal("capture accepted an account-only identity without a session key or chat ID")
+	}
+}
+
+func policyTestPayload(tool string, args map[string]any) beforeToolPayload {
+	return beforeToolPayload{
+		Meta: hookMeta{
+			AgentID: "main", TurnID: "turn-policy-test",
+			SessionKey: "telegram:bot:direct:policy-chat", Iteration: 1,
+		},
+		Context: &hookContext{Inbound: &hookInbound{
+			Channel: "telegram", Account: "bot", ChatID: "987654",
+		}},
+		Tool: tool, Arguments: args,
+	}
+}
+
+func TestEvaluateBeforeToolUsesConservativeActionAndClassification(t *testing.T) {
+	recorder, db, _, _ := newTestRecorder(t)
+	engine, err := policy.NewEngine(db)
+	if err != nil {
+		t.Fatalf("policy.NewEngine() error = %v", err)
+	}
+
+	tests := []struct {
+		name       string
+		payload    beforeToolPayload
+		wantAction string
+	}{
+		{
+			name: "known read tool",
+			payload: policyTestPayload("read_note", map[string]any{"note_id": "note-1"}),
+			wantAction: "continue",
+		},
+		{
+			name: "known search tool",
+			payload: policyTestPayload("search_content", map[string]any{"query": "project notes"}),
+			wantAction: "continue",
+		},
+		{
+			name: "mixed calendar read verb",
+			payload: policyTestPayload("gcal", map[string]any{"action": "search_events", "query": "tomorrow"}),
+			wantAction: "continue",
+		},
+		{
+			name: "mixed calendar write verb",
+			payload: policyTestPayload("gcal", map[string]any{"action": "delete_event", "event_id": "evt-1"}),
+			wantAction: "deny_tool",
+		},
+		{
+			name: "unknown tool defaults to write",
+			payload: policyTestPayload("new_unreviewed_tool", map[string]any{"query": "normal"}),
+			wantAction: "deny_tool",
+		},
+		{
+			name: "write tool requires approval",
+			payload: policyTestPayload("save_note", map[string]any{"content": "ordinary note"}),
+			wantAction: "deny_tool",
+		},
+		{
+			name: "sensitive personal identifier requires approval",
+			payload: policyTestPayload("read_note", map[string]any{"query": "pessoa@example.com"}),
+			wantAction: "deny_tool",
+		},
+		{
+			name: "credential material is denied",
+			payload: policyTestPayload("read_note", map[string]any{"api_key": "sk-abcdefghijklmnopqrstuvwxyz123456"}),
+			wantAction: "deny_tool",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := recorder.EvaluateBeforeTool(context.Background(), engine, test.payload)
+			if err != nil {
+				t.Fatalf("EvaluateBeforeTool() error = %v", err)
+			}
+			if result.Action != test.wantAction {
+				t.Fatalf("action = %q, want %q (reason: %s)", result.Action, test.wantAction, result.Reason)
+			}
+		})
+	}
+
+	audit, err := db.ListAuditEntries(context.Background(), 100)
+	if err != nil {
+		t.Fatalf("ListAuditEntries() error = %v", err)
+	}
+	if len(audit) != len(tests) {
+		t.Fatalf("audit entries = %d, want %d", len(audit), len(tests))
+	}
+	for _, entry := range audit {
+		if strings.Contains(entry.DetailsJSON, "pessoa@example.com") ||
+			strings.Contains(entry.DetailsJSON, "sk-abcdefghijklmnopqrstuvwxyz123456") {
+			t.Fatalf("audit metadata leaked tool input: %+v", entry)
+		}
+	}
+}
+
+func TestServeProcessHookEnforcesPolicyBeforeToolExecution(t *testing.T) {
+	recorder, db, _, _ := newTestRecorder(t)
+	engine, err := policy.NewEngine(db)
+	if err != nil {
+		t.Fatalf("policy.NewEngine() error = %v", err)
+	}
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"hook.hello","params":{"name":"pico-personal","version":1,"modes":["observe","tool"]}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"hook.before_tool","params":{"Meta":{"AgentID":"main","TurnID":"turn-policy","SessionKey":"session-policy"},"Context":{"Inbound":{"Channel":"telegram","Account":"bot","ChatID":"456"}},"Tool":"read_note","Arguments":{"note_id":"note-1"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"hook.before_tool","params":{"Meta":{"AgentID":"main","TurnID":"turn-policy","SessionKey":"session-policy"},"Context":{"Inbound":{"Channel":"telegram","Account":"bot","ChatID":"456"}},"Tool":"save_note","Arguments":{"content":"new note"}}}`,
+	}, "\n") + "\n"
+
+	var output bytes.Buffer
+	var diagnostics bytes.Buffer
+	if err := ServeProcessHookWithPolicy(
+		context.Background(), recorder, engine,
+		strings.NewReader(input), &output, &diagnostics,
+	); err != nil {
+		t.Fatalf("ServeProcessHookWithPolicy() error = %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("JSON-RPC response count = %d, want 3; output=%q", len(lines), output.String())
+	}
+	want := []string{"", "continue", "deny_tool"}
+	for i, line := range lines {
+		var response struct {
+			ID uint64 `json:"id"`
+			Result struct {
+				Action string `json:"action"`
+				Reason string `json:"reason"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(line), &response); err != nil {
+			t.Fatalf("decode response %d: %v", i, err)
+		}
+		if response.ID != uint64(i+1) {
+			t.Fatalf("response %d ID = %d, want %d", i, response.ID, i+1)
+		}
+		if response.Result.Action != want[i] {
+			t.Fatalf("response %d action = %q, want %q", i, response.Result.Action, want[i])
+		}
+		if i == 2 && !strings.Contains(response.Result.Reason, "owner approval") {
+			t.Fatalf("blocked write reason = %q, want owner approval requirement", response.Result.Reason)
+		}
 	}
 }
