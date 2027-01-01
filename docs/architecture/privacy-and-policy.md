@@ -47,7 +47,9 @@ Defaults:
 - secrets: deny LLM access unconditionally;
 - high-impact actions such as sending email, permanent deletion or changing external records require explicit confirmation unless the owner configures a narrower trusted automation rule.
 
-An explicit deny takes precedence over an allow. More specific policies override broader defaults only when they do not weaken a non-overridable secret restriction.
+An explicit deny takes precedence over every allow, regardless of priority or specificity. If there is no explicit deny, the most specific matching rule is selected; priority is the tie-breaker, followed by the more restrictive effect. Conditions can further constrain destination, purpose and tool. Secret values are never accessible to the agent, even if a permissive rule is accidentally inserted. Only the separate reveal_secret action can expose a secret, and that action is approval-gated by default.
+
+The implementation records every policy decision. Audit records contain identifiers, action, classification, a one-way operation digest and a short reason; they must not contain prompts, message bodies, tool arguments, credentials or sensitive content. Sensitive resource IDs and destinations are omitted from the audit row. Operation digests are SHA-256 hashes of deterministically serialized operation data.
 
 ## Scoped authorization
 
@@ -60,13 +62,17 @@ The owner can authorize:
 
 Temporary grants have an expiry and a narrow scope. The system must show what will be disclosed or changed before an approval is accepted. A grant for local reading does not imply permission for external model disclosure.
 
-Telegram approvals must be bound to the authenticated owner/chat identity, a specific operation digest and an expiry. They must not be reusable for a different payload.
+The initial approval-grant implementation is deliberately narrower: a grant is bound to one principal, one SHA-256 operation digest, an action/resource scope, optional conversation and turn IDs, and a maximum 15-minute expiry. Consumption is atomic and one-time; replay, expiry, revocation, another principal, conversation, turn, or payload does not authorize the operation. Broader standing permissions must be explicit policy rules, not long-lived grants.
+
+Telegram approvals must be bound to the authenticated owner/chat identity, a specific operation digest and an expiry. They must not be reusable for a different payload. The API caller must derive principal identity from an authenticated server-side session or trusted adapter; it must never accept principal/issuer values from the LLM or arbitrary user-supplied tool arguments.
 
 ## Administration
 
 The authenticated owner can inspect all stored records, including encrypted sensitive content after local decryption. Secret values are masked by default and revealing one is separately audited.
 
 Administrative access does not mean the LLM may access the same data.
+
+The Policy Engine currently exists as a backend library and persistence API. It is not yet connected to PicoClaw's before-tool execution path or to a web/Telegram approval UI. Until that integration is complete, the existing process hook is an observer and must not be treated as the enforcement boundary.
 
 ## Audit and redaction
 
