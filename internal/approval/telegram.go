@@ -164,6 +164,7 @@ func (b *TelegramBot) dispatchPending(ctx context.Context, diagnostics *log.Logg
 				}},
 			},
 			"disable_web_page_preview": true,
+			"protect_content": true,
 		}, &sent); err != nil {
 			diagnostics.Printf("could not deliver Telegram approval request %s; it will be retried", request.ID)
 			continue
