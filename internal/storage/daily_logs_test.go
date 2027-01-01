@@ -114,16 +114,12 @@ func TestSensitiveDailyLogRemainsEncryptedAcrossAppends(t *testing.T) {
 	if _, err := db.GetDailyLog(ctx, "2027-01-01", nil); err == nil {
 		t.Fatal("GetDailyLog without keyring succeeded for encrypted daily log")
 	}
-	if _, err := db.SearchDocuments(ctx, "Sensitive phrase", 10, keyring); err != nil {
-		t.Fatalf("SearchDocuments() error = %v", err)
-	} else {
-		results, searchErr := db.SearchDocuments(ctx, "Sensitive phrase", 10, keyring)
-		if searchErr != nil {
-			t.Fatalf("repeat SearchDocuments() error = %v", searchErr)
-		}
-		if len(results) != 0 {
-			t.Fatalf("sensitive daily log leaked into FTS search: %+v", results)
-		}
+	results, searchErr := db.SearchDocuments(ctx, "Sensitive phrase", 10, keyring)
+	if searchErr != nil {
+		t.Fatalf("SearchDocuments() error = %v", searchErr)
+	}
+	if len(results) != 0 {
+		t.Fatalf("sensitive daily log leaked into FTS search: %+v", results)
 	}
 
 	second, appended, err := db.AppendDailyLogEntry(ctx, DailyLogEntryInput{
