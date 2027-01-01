@@ -106,7 +106,7 @@ func (b *TelegramBot) Run(ctx context.Context, diagnostics *slog.Logger) error {
 	}
 }
 
-func (b *TelegramBot) dispatchLoop(ctx context.Context, diagnostics *log.Logger) {
+func (b *TelegramBot) dispatchLoop(ctx context.Context, diagnostics *slog.Logger) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -122,7 +122,7 @@ func (b *TelegramBot) dispatchLoop(ctx context.Context, diagnostics *log.Logger)
 	}
 }
 
-func (b *TelegramBot) dispatchPending(ctx context.Context, diagnostics *log.Logger) {
+func (b *TelegramBot) dispatchPending(ctx context.Context, diagnostics *slog.Logger) {
 	now := time.Now().UTC()
 	requests, err := b.db.ListApprovalRequestsForNotification(ctx, now, 20*time.Second, 20)
 	if err != nil {
@@ -234,7 +234,7 @@ func (b *TelegramBot) buildApprovalMessage(request storage.ApprovalRequestRecord
 	return message, nil
 }
 
-func (b *TelegramBot) handleUpdate(ctx context.Context, update telegramUpdate, diagnostics *log.Logger) {
+func (b *TelegramBot) handleUpdate(ctx context.Context, update telegramUpdate, diagnostics *slog.Logger) {
 	if update.Message != nil {
 		message := update.Message
 		if message.From.ID == b.ownerID && message.Chat.ID == b.ownerID &&
