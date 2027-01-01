@@ -117,13 +117,18 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 	if err := os.MkdirAll(filepath.Dir(absolute), 0o700); err != nil {
 		return nil, fmt.Errorf("create master key directory: %w", err)
 	}
+	if err := validateKeyDirectory(filepath.Dir(absolute)); err != nil {
+		return nil, err
+	}
 
 	key, storedKeyID, err := readKeyFile(absolute)
 	if err == nil {
 		if storedKeyID != keyID {
 			return nil, fmt.Errorf("master key file uses key ID %q, requested %q", storedKeyID, keyID)
 		}
-		return NewKeyring(keyID, key)
+		ring, keyErr := NewKeyring(keyID, key)
+		wipe(key)
+		return ring, keyErr
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -144,7 +149,9 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 		if storedKeyID != keyID {
 			return nil, fmt.Errorf("master key file uses key ID %q, requested %q", storedKeyID, keyID)
 		}
-		return NewKeyring(keyID, existing)
+		ring, keyErr := NewKeyring(keyID, existing)
+		wipe(existing)
+		return ring, keyErr
 	}
 	if err != nil {
 		return nil, fmt.Errorf("create master key file: %w", err)
@@ -166,7 +173,29 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 		return nil, fmt.Errorf("close master key file: %w", err)
 	}
 
-	return NewKeyring(keyID, key)
+	ring, keyErr := NewKeyring(keyID, key)
+	wipe(key)
+	return ring, keyErr
+}
+
+func validateKeyDirectory(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("inspect master key directory: %w", err)
+	}
+	if !info.IsDir() {
+		return errors.New("master key parent path is not a directory")
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("master key directory permissions are too broad (%04o); expected 0700 or stricter", info.Mode().Perm())
+	}
+	return nil
+}
+
+func wipe(value []byte) {
+	for i := range value {
+		value[i] = 0
+	}
 }
 
 func readKeyFile(path string) ([]byte, string, error) {
