@@ -219,14 +219,23 @@ func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) {
 	}
 	result := make([]documentResponse, 0, len(records))
 	for _, record := range records {
-		if record.Classification == "secret" || s.authorize(r.Context(), policy.ActionLocalRead, "document", record.ID, record.Classification) != nil {
+		if record.Classification == "secret" {
 			continue
+		}
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "document", record.ID, record.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
 		}
 		result = append(result, mapDocument(record))
 	}
-	if err := s.authorize(r.Context(), policy.ActionLocalRead, "document", "", "normal"); err != nil {
-		writePolicyError(w, err)
-		return
+	if len(records) == 0 {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "document", "", "normal"); err != nil {
+			writePolicyError(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -250,6 +259,10 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) {
 	classification := input.Classification
 	if classification == "" {
 		classification = "normal"
+	}
+	if err := validateFolder(input.Folder); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "document", id, classification); err != nil {
 		writePolicyError(w, err)
@@ -318,6 +331,10 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "secret records cannot be changed through the content API")
 		return
 	}
+	if err := validateFolder(input.Folder); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "document", id, currentClassification); err != nil {
 		writePolicyError(w, err)
 		return
@@ -354,14 +371,23 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	result := make([]taskResponse, 0, len(records))
 	for _, record := range records {
-		if record.Classification == "secret" || s.authorize(r.Context(), policy.ActionLocalRead, "task", record.ID, record.Classification) != nil {
+		if record.Classification == "secret" {
 			continue
+		}
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "task", record.ID, record.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
 		}
 		result = append(result, mapTask(record))
 	}
-	if err := s.authorize(r.Context(), policy.ActionLocalRead, "task", "", "normal"); err != nil {
-		writePolicyError(w, err)
-		return
+	if len(records) == 0 {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "task", "", "normal"); err != nil {
+			writePolicyError(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -553,6 +579,10 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getDailyLog(w http.ResponseWriter, r *http.Request) {
 	date := r.PathValue("date")
+	if !validDailyLogDate(date) {
+		writeError(w, http.StatusBadRequest, "date must use YYYY-MM-DD")
+		return
+	}
 	id := "daily-" + date
 	classification, err := s.db.GetDocumentClassification(r.Context(), id)
 	if err != nil {
@@ -577,6 +607,10 @@ func (s *Server) getDailyLog(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) appendDailyLogEntry(w http.ResponseWriter, r *http.Request) {
 	date := r.PathValue("date")
+	if !validDailyLogDate(date) {
+		writeError(w, http.StatusBadRequest, "date must use YYYY-MM-DD")
+		return
+	}
 	var input dailyLogEntryRequest
 	if err := decodeJSON(w, r, &input); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -758,6 +792,23 @@ func pageParameters(r *http.Request) (int, int, error) {
 	return limit, offset, nil
 }
 
+func validDailyLogDate(value string) bool {
+	parsed, err := time.Parse("2006-01-02", value)
+	return err == nil && parsed.Format("2006-01-02") == value
+}
+
+func validateFolder(folder string) error {
+	if strings.ContainsRune(folder, 0) || strings.Contains(folder, "\\") || strings.HasPrefix(folder, "/") {
+		return errors.New("folder must be a relative logical path")
+	}
+	for _, segment := range strings.Split(folder, "/") {
+		if segment == "." || segment == ".." {
+			return errors.New("folder cannot contain dot path segments")
+		}
+	}
+	return nil
+}
+
 func validClassification(value string, allowEmpty bool) bool {
 	if value == "" && allowEmpty {
 		return true
@@ -818,7 +869,7 @@ func writeStorageError(w http.ResponseWriter, err error) {
 		errors.Is(err, storage.ErrAttachmentNotFound):
 		writeError(w, http.StatusNotFound, "record not found")
 	default:
-		writeError(w, http.StatusBadRequest, "storage operation failed")
+		writeError(w, http.StatusInternalServerError, "storage operation failed")
 	}
 }
 
