@@ -9,7 +9,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
+	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -57,6 +60,8 @@ func run(ctx context.Context, args []string) error {
 		return runHook(ctx, args[1:])
 	case "capture":
 		return runCapture(ctx, args[1:])
+	case "credentials":
+		return runCredentials(ctx, args[1:])
 	case "approvals":
 		return runApprovals(ctx, args[1:])
 	case "api":
@@ -211,6 +216,324 @@ func runCapture(ctx context.Context, args []string) error {
 	fmt.Printf("Capture retry batch\nRequeued terminal failures: %d\nClaimed: %d\nSucceeded: %d\nRescheduled: %d\nFailed: %d\n",
 		requeued,result.Claimed,result.Succeeded,result.Rescheduled,result.Failed)
 	return nil
+}
+
+func runCredentials(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("expected credentials command: set, list, remove or exec-mcp")
+	}
+	switch args[0] {
+	case "set":
+		return runCredentialSet(ctx, args[1:])
+	case "list":
+		return runCredentialList(ctx, args[1:])
+	case "remove":
+		return runCredentialRemove(ctx, args[1:])
+	case "exec-mcp":
+		return runCredentialExecMCP(ctx, args[1:])
+	default:
+		return errors.New("expected credentials command: set, list, remove or exec-mcp")
+	}
+}
+
+func runCredentialSet(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("credentials set", flag.ContinueOnError)
+	provider := flags.String("provider", "", "MCP server alias")
+	name := flags.String("name", "", "environment variable name used by the MCP server")
+	fromEnv := flags.String("from-env", "", "read the credential from this existing process environment variable")
+	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
+	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
+	keyID := flags.String("key-id", defaultMasterKeyID(), "master key identifier")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("credentials set does not accept positional arguments")
+	}
+	if strings.TrimSpace(*fromEnv) == "" {
+		return errors.New("credentials set requires --from-env; secret values are never accepted as command-line arguments")
+	}
+	if !validEnvironmentName(*fromEnv) {
+		return errors.New("--from-env must be a valid environment variable name")
+	}
+	value, ok := os.LookupEnv(*fromEnv)
+	if !ok || value == "" {
+		return fmt.Errorf("source environment variable %q is not set or empty", *fromEnv)
+	}
+	if len(value) > 64<<10 {
+		return errors.New("credential value exceeds the 64 KiB limit")
+	}
+	db, err := storage.Open(ctx, *dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.Migrate(ctx); err != nil {
+		return fmt.Errorf("prepare credential database: %w", err)
+	}
+	keyring, err := security.LoadOrCreate(*keyPath, *keyID)
+	if err != nil {
+		return fmt.Errorf("load credential encryption key: %w", err)
+	}
+	secret := []byte(value)
+	defer wipeSecret(secret)
+	if err := db.SaveCredential(ctx, *provider, *name, secret, keyring); err != nil {
+		return err
+	}
+	fmt.Printf("Stored encrypted credential reference %s/%s (value hidden).\n", *provider, *name)
+	return nil
+}
+
+func runCredentialList(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("credentials list", flag.ContinueOnError)
+	provider := flags.String("provider", "", "filter by MCP server alias")
+	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("credentials list does not accept positional arguments")
+	}
+	db, err := storage.Open(ctx, *dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.Migrate(ctx); err != nil {
+		return fmt.Errorf("prepare credential database: %w", err)
+	}
+	refs, err := db.ListCredentialReferences(ctx, *provider, 500)
+	if err != nil {
+		return err
+	}
+	fmt.Println("MCP credential references (values are never displayed)")
+	if len(refs) == 0 {
+		fmt.Println("No credential references registered.")
+		return nil
+	}
+	for _, ref := range refs {
+		fmt.Printf("%s  %s  [%s]  updated %s\n",
+			ref.Provider, ref.ReferenceName, ref.SecretBackend, ref.UpdatedAt.Format(time.RFC3339))
+	}
+	return nil
+}
+
+func runCredentialRemove(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("credentials remove", flag.ContinueOnError)
+	provider := flags.String("provider", "", "MCP server alias")
+	name := flags.String("name", "", "environment variable name")
+	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("credentials remove does not accept positional arguments")
+	}
+	db, err := storage.Open(ctx, *dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.Migrate(ctx); err != nil {
+		return fmt.Errorf("prepare credential database: %w", err)
+	}
+	if err := db.DeleteCredentialReference(ctx, *provider, *name); err != nil {
+		return err
+	}
+	fmt.Printf("Removed credential reference %s/%s and its encrypted value.\n", *provider, *name)
+	return nil
+}
+
+func runCredentialExecMCP(ctx context.Context, args []string) error {
+	separator := -1
+	for i, arg := range args {
+		if arg == "--" {
+			separator = i
+			break
+		}
+	}
+	if separator < 0 || separator == len(args)-1 {
+		return errors.New("usage: credentials exec-mcp --provider NAME [options] -- COMMAND [ARG...]")
+	}
+	flags := flag.NewFlagSet("credentials exec-mcp", flag.ContinueOnError)
+	provider := flags.String("provider", "", "credential provider / PicoClaw MCP server alias")
+	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
+	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
+	keyID := flags.String("key-id", defaultMasterKeyID(), "master key identifier")
+	inheritEnv := flags.Bool("inherit-env", false, "inherit the full PicoClaw process environment (not recommended)")
+	var passEnv repeatedStringFlag
+	flags.Var(&passEnv, "pass-env", "explicitly pass one non-credential environment variable; repeatable")
+	if err := flags.Parse(args[:separator]); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected arguments before the -- command separator")
+	}
+	commandArgs := args[separator+1:]
+	if strings.TrimSpace(*provider) == "" {
+		return errors.New("credentials exec-mcp requires --provider")
+	}
+	if err := validateMCPCommand(commandArgs[0]); err != nil {
+		return err
+	}
+
+	db, err := storage.Open(ctx, *dbPath)
+	if err != nil {
+		return err
+	}
+	if err := db.Migrate(ctx); err != nil {
+		_ = db.Close()
+		return fmt.Errorf("prepare credential database: %w", err)
+	}
+	keyring, err := security.LoadOrCreate(*keyPath, *keyID)
+	if err != nil {
+		_ = db.Close()
+		return fmt.Errorf("load credential encryption key: %w", err)
+	}
+	credentials, err := db.ResolveCredentialEnvironment(ctx, *provider, keyring)
+	if err != nil {
+		_ = db.Close()
+		return err
+	}
+	if err := db.Close(); err != nil {
+		wipeCredentialMap(credentials)
+		return fmt.Errorf("close credential database before starting MCP process: %w", err)
+	}
+	defer wipeCredentialMap(credentials)
+
+	childEnv, err := buildCredentialProcessEnvironment(os.Environ(), credentials, *inheritEnv, passEnv)
+	if err != nil {
+		return err
+	}
+	logger := slog.Default().With("component", "credential_mcp", "provider", *provider)
+	logger.Info("starting MCP child process with isolated credential environment",
+		"credential_count", len(credentials),
+		"inherited_environment", *inheritEnv,
+		"explicit_passthrough_count", len(passEnv),
+	)
+
+	command := exec.CommandContext(ctx, commandArgs[0], commandArgs[1:]...)
+	command.Env = childEnv
+	command.Stdin = os.Stdin
+	command.Stdout = os.Stdout
+	command.Stderr = os.Stderr
+	if err := command.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return fmt.Errorf("MCP child process exited with status %d", exitErr.ExitCode())
+		}
+		return fmt.Errorf("start MCP child process: %w", err)
+	}
+	return nil
+}
+
+type repeatedStringFlag []string
+
+func (values *repeatedStringFlag) String() string {
+	return strings.Join(*values, ",")
+}
+
+func (values *repeatedStringFlag) Set(value string) error {
+	if strings.TrimSpace(value) == "" {
+		return errors.New("environment variable name cannot be empty")
+	}
+	*values = append(*values, strings.TrimSpace(value))
+	return nil
+}
+
+func validEnvironmentName(value string) bool {
+	if value == "" || len(value) > 128 {
+		return false
+	}
+	for i, r := range value {
+		if (r >= 'A' && r <= 'Z') || r == '_' || (i > 0 && r >= '0' && r <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validateMCPCommand(command string) error {
+	if strings.TrimSpace(command) == "" {
+		return errors.New("MCP child command is required")
+	}
+	if strings.ContainsRune(command, 0) {
+		return errors.New("MCP child command contains an invalid NUL byte")
+	}
+	return nil
+}
+
+// buildCredentialProcessEnvironment inherits only a small OS baseline by
+// default. Credentials are then added from the encrypted local vault. Other
+// variables require either an explicit --pass-env or --inherit-env opt-in.
+func buildCredentialProcessEnvironment(parent []string, credentials map[string][]byte, inherit bool, passEnv []string) ([]string, error) {
+	parentMap := make(map[string]string)
+	for _, entry := range parent {
+		if index := strings.IndexByte(entry, '='); index > 0 {
+			parentMap[entry[:index]] = entry[index+1:]
+		}
+	}
+
+	child := make(map[string]string)
+	if inherit {
+		for key, value := range parentMap {
+			child[key] = value
+		}
+	} else {
+		for _, key := range []string{
+			"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL",
+			"TMPDIR", "TMP", "TEMP", "SYSTEMROOT", "WINDIR",
+			"APPDATA", "LOCALAPPDATA",
+		} {
+			if value, ok := parentMap[key]; ok {
+				child[key] = value
+			}
+		}
+	}
+
+	for _, name := range passEnv {
+		name = strings.TrimSpace(name)
+		if err := storage.ValidateCredentialEnvironmentName(name); err != nil {
+			return nil, fmt.Errorf("invalid --pass-env name: %w", err)
+		}
+		value, ok := parentMap[name]
+		if !ok {
+			return nil, fmt.Errorf("requested --pass-env variable %q is not set", name)
+		}
+		child[name] = value
+	}
+	for name, value := range credentials {
+		if err := storage.ValidateCredentialEnvironmentName(name); err != nil {
+			return nil, fmt.Errorf("invalid stored credential environment name: %w", err)
+		}
+		if len(value) == 0 || len(value) > 64<<10 || strings.IndexByte(string(value), 0) >= 0 {
+			return nil, fmt.Errorf("stored credential %q has an invalid value", name)
+		}
+		child[name] = string(value)
+	}
+	keys := make([]string, 0, len(child))
+	for key := range child {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	result := make([]string, 0, len(keys))
+	for _, key := range keys {
+		result = append(result, key+"="+child[key])
+	}
+	return result, nil
+}
+
+func wipeSecret(value []byte) {
+	for i := range value {
+		value[i] = 0
+	}
+}
+
+func wipeCredentialMap(values map[string][]byte) {
+	for _, value := range values {
+		wipeSecret(value)
+	}
 }
 
 func runApprovals(ctx context.Context, args []string) error {
@@ -406,6 +729,10 @@ Usage:
   pico-personal hook [--db PATH] [--key-file PATH] [--key-id ID]
   pico-personal capture status [--db PATH]
   pico-personal capture retry [--db PATH] [--key-file PATH] [--limit N] [--max-attempts N] [--requeue-failed]
+  pico-personal credentials set --provider NAME --name ENV_NAME --from-env SOURCE_ENV
+  pico-personal credentials list [--provider NAME]
+  pico-personal credentials remove --provider NAME --name ENV_NAME
+  pico-personal credentials exec-mcp --provider NAME [--pass-env NAME] [--inherit-env] -- COMMAND [ARG...]
   pico-personal approvals serve [--db PATH] [--key-file PATH] [--key-id ID] [--bot-token TOKEN] [--owner-id ID]
   pico-personal api serve [--listen 127.0.0.1:8787] [--db PATH] [--key-file PATH] [--token-file PATH] [--allow-remote]
 
