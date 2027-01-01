@@ -1,0 +1,73 @@
+# Authenticated local HTTP API
+
+## Start
+
+Run the API with the default loopback-only listener:
+
+```sh
+go run ./cmd/pico-personal api serve
+```
+
+The default address is `127.0.0.1:8787`. On first start, PicoPersonal creates an independent 256-bit bearer token at:
+
+```
+${XDG_CONFIG_HOME:-~/.config}/pico-personal/api.token
+```
+
+The token directory is restricted to mode `0700`; the token file is restricted to `0600`. The API token is not the database encryption key. Read the token locally and pass it in the Authorization header:
+
+```sh
+TOKEN="$(cat ~/.config/pico-personal/api.token)"
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/api/v1/health
+```
+
+You may set `PICO_PERSONAL_API_TOKEN` to provide a pre-generated 256-bit base64url token, or set `PICO_PERSONAL_API_TOKEN_FILE` to change the token file. Set `PICO_PERSONAL_ATTACHMENTS` to change the attachment directory.
+
+## Network boundary
+
+The server rejects non-loopback bind addresses unless `--allow-remote` is supplied explicitly. For example:
+
+```sh
+go run ./cmd/pico-personal api serve --listen 0.0.0.0:8787 --allow-remote
+```
+
+Remote mode is not TLS. It must only be used behind a trusted TLS reverse proxy or private authenticated tunnel, with firewall restrictions. Do not publish the plain HTTP port directly to the internet. The API does not enable CORS and does not accept cookie-based authentication. Every route requires the bearer token, including health.
+
+The bearer token authenticates the owner as the `admin` principal. Principal, issuer and policy identity are never accepted from query parameters or JSON. JSON request bodies reject unknown fields. Request sizes and server read/write timeouts are bounded. Responses set `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and a restrictive content security policy.
+
+## Endpoints
+
+All endpoints require `Authorization: Bearer <token>`.
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/api/v1/health` | Authenticated health status |
+| GET | `/api/v1/documents` | Paginated documents; optional `folder`, `limit`, `offset` |
+| POST | `/api/v1/documents` | Create a Markdown document |
+| GET | `/api/v1/documents/{id}` | Read a document |
+| PUT | `/api/v1/documents/{id}` | Update title, folder, content and optional classification |
+| GET | `/api/v1/tasks` | Paginated tasks; optional `status`, `limit`, `offset` |
+| POST | `/api/v1/tasks` | Create a task |
+| GET | `/api/v1/tasks/{id}` | Read a task |
+| PUT | `/api/v1/tasks/{id}` | Update a task |
+| POST | `/api/v1/tasks/{id}/archive` | Archive a task |
+| GET | `/api/v1/search?q=...` | Lexical FTS5 search across normal documents, tasks and attachment metadata |
+| GET | `/api/v1/daily-logs/{YYYY-MM-DD}` | Read a daily log |
+| POST | `/api/v1/daily-logs/{YYYY-MM-DD}/entries` | Append an entry using a caller-supplied idempotency ID |
+| POST | `/api/v1/attachments` | Upload multipart field `file`; optional `document_id` and `classification`; maximum 25 MiB |
+| GET | `/api/v1/attachments/{id}` | Download an attachment |
+
+Document JSON fields: `title`, `folder`, `content`, optional `classification` (`normal` or `sensitive`). Task fields: `title`, `details`, `status`, optional RFC 3339 `due_at` and optional `classification`. Daily log entry fields: `id` and `content`; the same ID/date pair is idempotent.
+
+## Privacy and policy
+
+Each read/write is evaluated by the Policy Engine and audited without copying record content into the audit row. The API derives `PrincipalAdmin` only after validating the bearer token. An explicit deny rule still overrides the default owner permission.
+
+- Normal and sensitive documents/tasks can be created and managed by the authenticated local owner. Sensitive payloads are encrypted at rest and require the local keyring.
+- Sensitive attachment classification is inherited from a linked sensitive document; callers cannot downgrade it to normal.
+- Secret documents, tasks and attachments are excluded before collection reads and are not exposed by content routes. The API rejects creating secret-classified content.
+- FTS search intentionally searches normal data only. It is lexical, not semantic.
+- The API has no permanent-delete route and does not expose archive import/export yet. Those operations remain unavailable over HTTP until the endpoint can obtain and consume the corresponding scoped approval.
+- High-impact actions must not be added as ordinary CRUD routes. They need the policy/approval integration first.
+
+The API is a local owner workspace boundary, not an agent tool gateway. PicoClaw must continue using the process-hook/policy boundary for tool execution and external-model disclosure.
