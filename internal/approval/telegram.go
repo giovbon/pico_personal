@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -57,12 +57,12 @@ func NewTelegramBot(db *storage.DB, keyring *security.Keyring, token, ownerID st
 
 // Run starts the long-polling approval worker. Use a dedicated bot token;
 // PicoClaw's Telegram bot must keep its own update stream.
-func (b *TelegramBot) Run(ctx context.Context, diagnostics *log.Logger) error {
+func (b *TelegramBot) Run(ctx context.Context, diagnostics *slog.Logger) error {
 	if b == nil || b.db == nil || b.keyring == nil || b.client == nil {
 		return errors.New("Telegram approval bot is not initialized")
 	}
 	if diagnostics == nil {
-		diagnostics = log.New(io.Discard, "", 0)
+		diagnostics = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	var me telegramUser
 	if err := b.call(ctx, "getMe", map[string]any{}, &me); err != nil {
@@ -77,7 +77,7 @@ func (b *TelegramBot) Run(ctx context.Context, diagnostics *log.Logger) error {
 	if webhook.URL != "" {
 		return errors.New("Telegram approval bot has a webhook configured; remove it before using long polling")
 	}
-	diagnostics.Printf("Telegram approval bot is running as @%s", me.Username)
+	diagnostics.Info(fmt.Sprintf("Telegram approval bot is running as @%s", me.Username))
 
 	go b.dispatchLoop(ctx, diagnostics)
 	var offset int64
@@ -91,7 +91,7 @@ func (b *TelegramBot) Run(ctx context.Context, diagnostics *log.Logger) error {
 			"allowed_updates": []string{"message", "callback_query"},
 		}, &updates)
 		if err != nil {
-			diagnostics.Printf("Telegram approval polling failed; retrying without exposing bot credentials")
+			diagnostics.Warn(fmt.Sprintf("Telegram approval polling failed; retrying without exposing bot credentials"))
 			if !waitContext(ctx, 2*time.Second) {
 				return ctx.Err()
 			}
@@ -126,7 +126,7 @@ func (b *TelegramBot) dispatchPending(ctx context.Context, diagnostics *log.Logg
 	now := time.Now().UTC()
 	requests, err := b.db.ListApprovalRequestsForNotification(ctx, now, 20*time.Second, 20)
 	if err != nil {
-		diagnostics.Printf("could not list Telegram approval requests")
+		diagnostics.Warn(fmt.Sprintf("could not list Telegram approval requests"))
 		return
 	}
 	for _, request := range requests {
@@ -135,7 +135,7 @@ func (b *TelegramBot) dispatchPending(ctx context.Context, diagnostics *log.Logg
 		// message ID so the same request is not sent repeatedly.
 		claimed, err := b.db.MarkApprovalNotificationAttempt(ctx, request.ID, time.Now().UTC(), nil)
 		if err != nil {
-			diagnostics.Printf("could not claim Telegram approval notification")
+			diagnostics.Warn(fmt.Sprintf("could not claim Telegram approval notification"))
 			continue
 		}
 		if !claimed {
@@ -147,9 +147,9 @@ func (b *TelegramBot) dispatchPending(ctx context.Context, diagnostics *log.Logg
 			if auditErr == nil {
 				_, auditErr = b.db.CancelApprovalRequest(ctx, request.ID, auditID, time.Now().UTC())
 			}
-			diagnostics.Printf("approval request %s could not be safely previewed and remains blocked", request.ID)
+			diagnostics.Warn(fmt.Sprintf("approval request %s could not be safely previewed and remains blocked", request.ID))
 			if auditErr != nil {
-				diagnostics.Printf("could not close unpreviewable approval request %s", request.ID)
+				diagnostics.Warn(fmt.Sprintf("could not close unpreviewable approval request %s", request.ID))
 			}
 			continue
 		}
@@ -166,12 +166,12 @@ func (b *TelegramBot) dispatchPending(ctx context.Context, diagnostics *log.Logg
 			"disable_web_page_preview": true,
 			"protect_content": true,
 		}, &sent); err != nil {
-			diagnostics.Printf("could not deliver Telegram approval request %s; it will be retried", request.ID)
+			diagnostics.Warn(fmt.Sprintf("could not deliver Telegram approval request %s; it will be retried", request.ID))
 			continue
 		}
 		messageID := sent.MessageID
 		if _, err := b.db.MarkApprovalNotificationAttempt(ctx, request.ID, time.Now().UTC(), &messageID); err != nil {
-			diagnostics.Printf("Telegram approval request %s was sent but its message reference could not be saved", request.ID)
+			diagnostics.Warn(fmt.Sprintf("Telegram approval request %s was sent but its message reference could not be saved", request.ID))
 		}
 	}
 }
@@ -242,7 +242,7 @@ func (b *TelegramBot) handleUpdate(ctx context.Context, update telegramUpdate, d
 			_, err := b.sendMessage(ctx, b.ownerID,
 				"Bot de aprovação do PicoPersonal ativo. As solicitações de operações protegidas aparecerão aqui com botões para aprovar ou rejeitar.")
 			if err != nil {
-				diagnostics.Printf("could not acknowledge Telegram approval bot startup")
+				diagnostics.Warn(fmt.Sprintf("could not acknowledge Telegram approval bot startup"))
 			}
 		}
 		return
@@ -292,7 +292,7 @@ func (b *TelegramBot) handleUpdate(ctx context.Context, update telegramUpdate, d
 		ctx, requestID, status, "telegram_owner", auditID, decisionProof, request.OperationDigest, decidedAt,
 	)
 	if err != nil {
-		diagnostics.Printf("could not persist Telegram approval decision for %s", requestID)
+		diagnostics.Warn(fmt.Sprintf("could not persist Telegram approval decision for %s", requestID))
 		b.answerCallback(ctx, callback.ID, "Erro ao registrar a decisão.", true)
 		return
 	}
