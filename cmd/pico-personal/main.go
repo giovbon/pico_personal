@@ -317,7 +317,7 @@ func runSecurity(args []string) error {
 }
 
 func defaultAPIListenAddress() string { return currentConfig().APIListenAddress }
-func defaultAPIAllowRemote() bool { return currentConfig().APIAllowRemote }
+
 func defaultAPIToken() string { return currentConfig().APIToken }
 func defaultTelegramApprovalBotToken() string { return currentConfig().TelegramApprovalBotToken }
 func defaultTelegramOwnerID() string { return currentConfig().TelegramOwnerID }
