@@ -84,9 +84,9 @@ Example configuration fragment:
         "transport": "stdio",
         "command": ["/absolute/path/to/pico-personal", "hook"],
         "observe": [
-          "tool_exec_start",
-          "tool_exec_end",
-          "tool_exec_skipped"
+          "agent.tool.exec_start",
+          "agent.tool.exec_end",
+          "agent.tool.exec_skipped"
         ],
         "intercept": ["before_tool", "approve_tool", "after_tool"]
       }
