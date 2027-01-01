@@ -124,7 +124,7 @@ func TestAuditEndpointPaginatesAndRejectsInvalidFilters(t *testing.T) {
 		}
 	}
 
-	page := apiRequest(handler, http.MethodGet, "/api/v1/audit?principal=admin&limit=1&offset=1", nil, true)
+	page := apiRequest(handler, http.MethodGet, "/api/v1/audit?principal=admin&action=local_read&resource_type=document&limit=1&offset=1", nil, true)
 	if page.Code != http.StatusOK {
 		t.Fatalf("paginated audit status = %d, body = %s", page.Code, page.Body.String())
 	}
@@ -146,6 +146,25 @@ func TestAuditEndpointPaginatesAndRejectsInvalidFilters(t *testing.T) {
 		response := apiRequest(handler, http.MethodGet, target, nil, true)
 		if response.Code != http.StatusBadRequest {
 			t.Fatalf("invalid audit query %q status = %d, body = %s", target, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestAuditResponseFailsClosedForUnknownOrMissingClassification(t *testing.T) {
+	for _, details := range []string{
+		`{"classification":"unknown"}`,
+		`{"tool":"mail_send"}`,
+		`not-json`,
+	} {
+		entry := storage.AuditEntry{
+			ID: "audit-unclassified", Principal: "admin", Action: "local_read",
+			ResourceType: "document", ResourceID: "private-resource-id",
+			Destination: "private-destination", Decision: "allow",
+			DetailsJSON: details, CreatedAt: time.Now().UTC(),
+		}
+		response := mapAuditEntry(entry)
+		if response.ResourceID != "" || response.Destination != "" {
+			t.Fatalf("unclassified audit metadata was exposed for details %q: %+v", details, response)
 		}
 	}
 }
