@@ -26,7 +26,7 @@ type Keyring struct {
 // NewKeyring creates an in-memory keyring from a 32-byte master key.
 func NewKeyring(keyID string, masterKey []byte) (*Keyring, error) {
 	keyID = strings.TrimSpace(keyID)
-	if keyID == "" || strings.ContainsAny(keyID, "\\r\\n") {
+	if keyID == "" || strings.ContainsAny(keyID, "\r\n") {
 		return nil, errors.New("encryption key ID is required and must be a single line")
 	}
 	if len(masterKey) != 32 {
@@ -105,17 +105,17 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("master key file path is required")
 	}
+	keyID = strings.TrimSpace(keyID)
+	if keyID == "" || strings.ContainsAny(keyID, "\r\n") {
+		return nil, errors.New("encryption key ID is required and must be a single line")
+	}
+
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve master key path: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(absolute), 0o700); err != nil {
 		return nil, fmt.Errorf("create master key directory: %w", err)
-	}
-
-	keyID = strings.TrimSpace(keyID)
-	if keyID == "" || strings.ContainsAny(keyID, "\\r\\n") {
-		return nil, errors.New("encryption key ID is required and must be a single line")
 	}
 
 	key, storedKeyID, err := readKeyFile(absolute)
@@ -150,7 +150,7 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 		return nil, fmt.Errorf("create master key file: %w", err)
 	}
 
-	encoded := keyFileHeader + "\n" + base64.StdEncoding.EncodeToString(key) + "\n"
+	encoded := keyFileHeader + "\n" + keyID + "\n" + base64.StdEncoding.EncodeToString(key) + "\n"
 	if _, err := io.WriteString(file, encoded); err != nil {
 		_ = file.Close()
 		_ = os.Remove(absolute)
@@ -186,22 +186,26 @@ func readKeyFile(path string) ([]byte, string, error) {
 
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read master key file: %w", err)
+		return nil, "", fmt.Errorf("read master key file: %w", err)
 	}
 	if len(raw) > 256 {
-		return nil, errors.New("master key file is unexpectedly large")
+		return nil, "", errors.New("master key file is unexpectedly large")
 	}
 
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 2 || lines[0] != keyFileHeader {
-		return nil, errors.New("invalid master key file format")
+	if len(lines) != 3 || lines[0] != keyFileHeader || strings.TrimSpace(lines[1]) == "" {
+		return nil, "", errors.New("invalid master key file format")
 	}
-	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(lines[1]))
+	storedKeyID := strings.TrimSpace(lines[1])
+	if strings.ContainsAny(storedKeyID, "\r\n") {
+		return nil, "", errors.New("invalid key ID in master key file")
+	}
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(lines[2]))
 	if err != nil {
-		return nil, fmt.Errorf("decode master key file: %w", err)
+		return nil, "", fmt.Errorf("decode master key file: %w", err)
 	}
 	if len(key) != 32 {
-		return nil, fmt.Errorf("master key file must contain a 32-byte key, got %d bytes", len(key))
+		return nil, "", fmt.Errorf("master key file must contain a 32-byte key, got %d bytes", len(key))
 	}
-	return key, nil
+	return key, storedKeyID, nil
 }
