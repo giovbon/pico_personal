@@ -23,12 +23,17 @@ CREATE TABLE approval_requests (
     expires_at TEXT NOT NULL,
     decided_at TEXT,
     decided_by TEXT,
+    decision_proof TEXT,
     notification_attempted_at TEXT,
     telegram_message_id INTEGER,
     CHECK (
-        (status = 'pending' AND decided_at IS NULL AND decided_by IS NULL)
+        (status = 'pending' AND decided_at IS NULL AND decided_by IS NULL AND decision_proof IS NULL)
         OR
-        (status <> 'pending' AND decided_at IS NOT NULL AND decided_by IS NOT NULL)
+        (status IN ('approved', 'rejected') AND decided_at IS NOT NULL
+            AND decided_by IS NOT NULL AND decision_proof IS NOT NULL)
+        OR
+        (status IN ('expired', 'cancelled') AND decided_at IS NOT NULL
+            AND decided_by IS NOT NULL AND decision_proof IS NULL)
     )
 );
 
