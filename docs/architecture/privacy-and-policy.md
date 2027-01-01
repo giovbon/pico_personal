@@ -83,7 +83,7 @@ After execution, `after_tool` evaluates disclosure of tool results to the model.
 
 Audit events record principal, action, resource ID, decision, reason, destination and timestamp. They must not copy sensitive content or secret values. The implementation omits sensitive resource identifiers and destinations and records only a one-way operation digest for correlation.
 
-Tool arguments and results must pass through redaction before being written to general-purpose logs. Sensitive payloads are stored only in their encrypted field.
+Tool arguments and results must pass through redaction before being written to general-purpose logs. Sensitive payloads are stored only in their encrypted field. The authenticated `/api/v1/audit` view exposes only allowlisted metadata, drops raw JSON details and conversation/turn identifiers, and fails closed by omitting resource IDs and destinations unless the entry explicitly identifies normal-classification data. Free-text reason and destination fields are redacted for credentials and high-confidence personal identifiers.
 
 ## Cryptographic requirements
 
