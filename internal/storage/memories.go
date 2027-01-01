@@ -375,10 +375,10 @@ func (db *DB) SearchMemoriesAt(ctx context.Context, query string, asOf time.Time
 		return nil, errors.New("memory search timestamp is required")
 	}
 	limit = boundedLimit(limit, 10)
-	ftsQuery := \`"\` + strings.ReplaceAll(query, \`"\`, \`""\`) + \`"\`
+	ftsQuery := `"` + strings.ReplaceAll(query, `"`, `""`) + `"`
 	asOfText := asOf.UTC().Format(time.RFC3339Nano)
 
-	rows, err := db.sql.QueryContext(ctx, \`
+	rows, err := db.sql.QueryContext(ctx, `
 		SELECT m.id, m.memory_type, m.topic, m.content, m.classification,
 			m.agent_access, m.state, m.confidence, m.valid_from, m.valid_until,
 			m.superseded_by, m.source_event_id, m.created_at, m.updated_at
@@ -392,7 +392,7 @@ func (db *DB) SearchMemoriesAt(ctx context.Context, query string, asOf time.Time
 			AND (m.valid_until IS NULL OR m.valid_until > ?)
 		ORDER BY bm25(memories_fts), m.updated_at DESC
 		LIMIT ?
-	\`, ftsQuery, asOfText, asOfText, asOfText, limit)
+	`, ftsQuery, asOfText, asOfText, asOfText, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search memories: %w", err)
 	}
