@@ -203,8 +203,8 @@ func (b *TelegramBot) buildApprovalMessage(request storage.ApprovalRequestRecord
 	if sanitized, found := security.RedactSecrets(argumentsText); found {
 		argumentsText = sanitized
 	}
-	if len(argumentsText) > 2600 {
-		argumentsText = truncateUTF8(argumentsText, 2600) + "\n… [conteúdo truncado]"
+	if len(argumentsText) > 3000 {
+		return "", errors.New("approval arguments exceed Telegram's safe preview size; operation remains blocked")
 	}
 
 	classification := "normal"
