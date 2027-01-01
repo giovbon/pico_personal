@@ -133,13 +133,24 @@ func ServeProcessHookWithPolicy(
 				continue
 			}
 			if err := recorder.RecordAfterTool(ctx, payload); err != nil {
-				logWriter.Printf("persist after_tool result: %v", err)
-				if err := writeRPCError(writer, request.ID, -32000, "pico_personal capture failed"); err != nil {
+				logWriter.Printf("persist after_tool result: blocked")
+				if err := writeRPCResult(writer, request.ID, withheldToolResult("Tool output could not be safely recorded and was withheld.")); err != nil {
 					return err
 				}
 				continue
 			}
-			if err := writeRPCResult(writer, request.ID, map[string]any{"action": "continue"}); err != nil {
+
+			result := map[string]any{"action": "continue"}
+			if engine != nil {
+				disclosure, err := recorder.EvaluateAfterTool(ctx, engine, payload)
+				if err != nil {
+					logWriter.Printf("tool-result disclosure policy failed for %q: withheld", payload.Tool)
+					result = withheldToolResult("Tool output was withheld because its disclosure policy could not be verified.")
+				} else if disclosure.Action == "modify" {
+					result = withheldToolResult(disclosure.Reason)
+				}
+			}
+			if err := writeRPCResult(writer, request.ID, result); err != nil {
 				return err
 			}
 		default:
@@ -188,4 +199,25 @@ func writeRPCMessage(writer *bufio.Writer, response rpcResponse) error {
 		return fmt.Errorf("flush JSON-RPC response: %w", err)
 	}
 	return nil
+}
+
+
+func withheldToolResult(reason string) map[string]any {
+	const placeholder = "Tool output was withheld by PicoPersonal policy. Owner approval is required before this data can be disclosed to the model."
+	return map[string]any{
+		"action": "modify",
+		"reason": reason,
+		"result": map[string]any{
+			"result": map[string]any{
+				"for_llm":           placeholder,
+				"for_user":          "",
+				"silent":            true,
+				"is_error":          false,
+				"async":             false,
+				"media":             []string{},
+				"artifact_tags":     []string{},
+				"response_handled":  false,
+			},
+		},
+	}
 }
