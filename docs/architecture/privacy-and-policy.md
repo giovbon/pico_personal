@@ -77,6 +77,8 @@ Tool arguments and results must pass through redaction before being written to g
 ## Cryptographic requirements
 
 - Use authenticated encryption (AEAD), with a versioned key ID and nonce per payload.
+- The initial local keyring uses AES-256-GCM and binds ciphertext to an entity type and record ID through associated data.
+- The CLI command `pico-personal security init-key` creates or loads the master key outside SQLite. On Unix-like systems, the key file is created with mode 0600 and the key directory must be 0700 or stricter.
 - Store encryption keys outside SQLite.
 - Support key rotation and backup/restore procedures.
 - Never invent a home-grown cryptographic format.
