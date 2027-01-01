@@ -6,5 +6,3 @@ CREATE TABLE credential_values (
     updated_at TEXT NOT NULL
 );
 
-CREATE INDEX credential_refs_provider_idx
-    ON credential_refs(provider, reference_name);
