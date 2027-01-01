@@ -127,7 +127,7 @@ func TestLoadOrCreateRejectsOverlyPermissiveKeyFile(t *testing.T) {
 		t.Skip("Unix file permission semantics are not available on Windows")
 	}
 
-	path := filepath.Join(t.TempDir(), "master.key")
+	path := filepath.Join(t.TempDir(), "private", "master.key")
 	if _, err := LoadOrCreate(path, "local-v1"); err != nil {
 		t.Fatalf("LoadOrCreate() error = %v", err)
 	}
