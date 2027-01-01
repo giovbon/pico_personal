@@ -141,7 +141,25 @@ func TestLoadOrCreateRejectsOverlyPermissiveKeyFile(t *testing.T) {
 
 func TestLoadOrCreateRejectsInvalidKeyID(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "master.key")
-	if _, err := LoadOrCreate(path, "bad\\nkey"); err == nil {
+	if _, err := LoadOrCreate(path, "bad\nkey"); err == nil {
 		t.Fatal("LoadOrCreate() accepted a key ID containing a newline")
+	}
+}
+
+func TestLoadOrCreateRejectsOverlyPermissiveKeyDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file permission semantics are not available on Windows")
+	}
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "keys")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatalf("Mkdir() error = %v", err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatalf("Chmod() error = %v", err)
+	}
+	if _, err := LoadOrCreate(filepath.Join(dir, "master.key"), "local-v1"); err == nil {
+		t.Fatal("LoadOrCreate() accepted a key directory readable by group/others")
 	}
 }
