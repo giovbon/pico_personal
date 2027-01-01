@@ -27,6 +27,7 @@ Sensitive and secret payloads must be encrypted at rest before they are accepted
 
 Policy evaluation distinguishes at least:
 - local_read;
+- local_write (authenticated owner-local administration only; not an agent tool permission);
 - memory_context;
 - external_model_disclosure;
 - tool_execute;
@@ -64,7 +65,7 @@ Temporary grants have an expiry and a narrow scope. The system must show what wi
 
 The initial approval-grant implementation is deliberately narrower: a grant is bound to one principal, one SHA-256 operation digest, an action/resource scope, optional conversation and turn IDs, and a maximum 15-minute expiry. Consumption is atomic and one-time; replay, expiry, revocation, another principal, conversation, turn, or payload does not authorize the operation. Broader standing permissions must be explicit policy rules, not long-lived grants.
 
-Telegram approvals must be bound to the authenticated owner/chat identity, a specific operation digest and an expiry. They must not be reusable for a different payload. The API caller must derive principal identity from an authenticated server-side session or trusted adapter; it must never accept principal/issuer values from the LLM or arbitrary user-supplied tool arguments.
+Telegram approvals must be bound to the authenticated owner/chat identity, a specific operation digest and an expiry. They must not be reusable for a different payload. The API caller must derive principal identity from an authenticated server-side session or trusted adapter; it must never accept principal/issuer values from the LLM or arbitrary user-supplied tool arguments. The local HTTP API uses a separate 256-bit bearer token, binds to loopback by default, and derives the admin principal only after token validation. Remote binding requires explicit opt-in and TLS/access controls from a trusted reverse proxy. Content routes exclude secret records; high-impact operations remain absent until scoped approval is wired into the endpoint.
 
 ## Administration
 

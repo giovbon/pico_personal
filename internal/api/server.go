@@ -1,0 +1,947 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/giovbon/pico_personal/internal/policy"
+	"github.com/giovbon/pico_personal/internal/security"
+	"github.com/giovbon/pico_personal/internal/storage"
+)
+
+const (
+	maxJSONBodyBytes = 2 << 20
+	maxAttachmentBytes = 25 << 20
+)
+
+type Server struct {
+	db *storage.DB
+	keyring *security.Keyring
+	attachments *storage.AttachmentStore
+	policy *policy.Engine
+	token []byte
+}
+
+type documentRequest struct {
+	Title string `json:"title"`
+	Folder string `json:"folder"`
+	Content string `json:"content"`
+	Classification string `json:"classification"`
+}
+
+type taskRequest struct {
+	Title string `json:"title"`
+	Details string `json:"details"`
+	Status string `json:"status"`
+	DueAt *time.Time `json:"due_at"`
+	Classification string `json:"classification"`
+}
+
+type dailyLogEntryRequest struct {
+	ID string `json:"id"`
+	Content string `json:"content"`
+	Classification string `json:"classification"`
+}
+
+type documentResponse struct {
+	ID string `json:"id"`
+	Title string `json:"title"`
+	Folder string `json:"folder"`
+	Content string `json:"content"`
+	Classification string `json:"classification"`
+	AgentAccess string `json:"agent_access"`
+	ContentHash string `json:"content_hash,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type taskResponse struct {
+	ID string `json:"id"`
+	Title string `json:"title"`
+	Details string `json:"details"`
+	Status string `json:"status"`
+	DueAt *time.Time `json:"due_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	Classification string `json:"classification"`
+	AgentAccess string `json:"agent_access"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type attachmentResponse struct {
+	ID string `json:"id"`
+	DocumentID string `json:"document_id,omitempty"`
+	FileName string `json:"file_name"`
+	MediaType string `json:"media_type"`
+	SizeBytes int64 `json:"size_bytes"`
+	SHA256 string `json:"sha256"`
+	Classification string `json:"classification"`
+	CreatedAt time.Time `json:"created_at"`
+	DownloadURL string `json:"download_url,omitempty"`
+}
+
+type searchResponse struct {
+	Documents []documentResponse `json:"documents"`
+	Tasks []taskResponse `json:"tasks"`
+	Attachments []attachmentResponse `json:"attachments"`
+}
+
+func NewServer(db *storage.DB, keyring *security.Keyring, attachmentDirectory, token string) (*Server, error) {
+	if db == nil {
+		return nil, errors.New("API requires an open database")
+	}
+	if err := ValidateToken(token); err != nil {
+		return nil, err
+	}
+	attachments, err := storage.NewAttachmentStore(db, attachmentDirectory)
+	if err != nil {
+		return nil, fmt.Errorf("initialize API attachment storage: %w", err)
+	}
+	engine, err := policy.NewEngine(db)
+	if err != nil {
+		return nil, fmt.Errorf("initialize API policy engine: %w", err)
+	}
+	return &Server{
+		db: db, keyring: keyring, attachments: attachments,
+		policy: engine, token: []byte(strings.TrimSpace(token)),
+	}, nil
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/health", s.health)
+	mux.HandleFunc("GET /api/v1/documents", s.listDocuments)
+	mux.HandleFunc("POST /api/v1/documents", s.createDocument)
+	mux.HandleFunc("GET /api/v1/documents/{id}", s.getDocument)
+	mux.HandleFunc("PUT /api/v1/documents/{id}", s.updateDocument)
+	mux.HandleFunc("GET /api/v1/tasks", s.listTasks)
+	mux.HandleFunc("POST /api/v1/tasks", s.createTask)
+	mux.HandleFunc("GET /api/v1/tasks/{id}", s.getTask)
+	mux.HandleFunc("PUT /api/v1/tasks/{id}", s.updateTask)
+	mux.HandleFunc("POST /api/v1/tasks/{id}/archive", s.archiveTask)
+	mux.HandleFunc("GET /api/v1/search", s.search)
+	mux.HandleFunc("GET /api/v1/daily-logs/{date}", s.getDailyLog)
+	mux.HandleFunc("POST /api/v1/daily-logs/{date}/entries", s.appendDailyLogEntry)
+	mux.HandleFunc("POST /api/v1/attachments", s.uploadAttachment)
+	mux.HandleFunc("GET /api/v1/attachments/{id}", s.downloadAttachment)
+	return s.secureHeaders(s.authenticate(mux))
+}
+
+func (s *Server) secureHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get("Authorization")
+		const prefix = "Bearer "
+		if !strings.HasPrefix(header, prefix) {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		provided := []byte(strings.TrimSpace(strings.TrimPrefix(header, prefix)))
+		if len(provided) != len(s.token) || subtle.ConstantTimeCompare(provided, s.token) != 1 {
+			writeError(w, http.StatusUnauthorized, "invalid bearer token")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	if err := r.Context().Err(); err != nil {
+		writeError(w, http.StatusRequestTimeout, "request cancelled")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status":"ok", "service":"pico-personal"})
+}
+
+func (s *Server) authorize(ctx context.Context, action policy.Action, resourceType, resourceID, classification string) error {
+	if resourceID == "" {
+		resourceID = "collection"
+	}
+	digest := sha256.Sum256([]byte(resourceID))
+	decision, err := s.policy.Evaluate(ctx, policy.Request{
+		Principal: policy.PrincipalAdmin,
+		Action: action,
+		ResourceType: resourceType,
+		ResourceID: "r." + hex.EncodeToString(digest[:16]),
+		Classification: classification,
+	})
+	if err != nil {
+		return fmt.Errorf("evaluate API access policy: %w", err)
+	}
+	if decision.Allowed {
+		return nil
+	}
+	if decision.RequiresApproval {
+		return errApprovalRequired
+	}
+	return errPolicyDenied
+}
+
+var (
+	errPolicyDenied = errors.New("operation denied by policy")
+	errApprovalRequired = errors.New("operation requires owner approval")
+	errInvalidRequest = errors.New("invalid request")
+)
+
+func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) {
+	limit, offset, err := pageParameters(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	records, err := s.db.ListDocuments(r.Context(), storage.DocumentFilter{
+		Folder:r.URL.Query().Get("folder"), ExcludeSecret:true, Limit:limit, Offset:offset,
+	}, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	result := make([]documentResponse, 0, len(records))
+	for _, record := range records {
+		if record.Classification == "secret" {
+			continue
+		}
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "document", record.ID, record.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
+		}
+		result = append(result, mapDocument(record))
+	}
+	if len(records) == 0 {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "document", "", "normal"); err != nil {
+			writePolicyError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) {
+	var input documentRequest
+	if err := decodeJSON(w, r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	input.Title = strings.TrimSpace(input.Title)
+	if input.Title == "" || !validClassification(input.Classification, true) {
+		writeError(w, http.StatusBadRequest, "title and a normal or sensitive classification are required")
+		return
+	}
+	id, err := newID("doc_")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create document")
+		return
+	}
+	classification := input.Classification
+	if classification == "" {
+		classification = "normal"
+	}
+	if err := validateFolder(input.Folder); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "document", id, classification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	record, err := s.db.CreateDocument(r.Context(), storage.DocumentInput{
+		ID:id, Title:input.Title, Folder:input.Folder, Content:input.Content,
+		Classification:classification,
+	}, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, mapDocument(record))
+}
+
+func (s *Server) getDocument(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	classification, err := s.db.GetDocumentClassification(r.Context(), id)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalRead, "document", id, classification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	record, err := s.db.GetDocument(r.Context(), id, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	if record.Classification == "secret" {
+		writeError(w, http.StatusForbidden, "secret records are not available through the content API")
+		return
+	}
+	writeJSON(w, http.StatusOK, mapDocument(record))
+}
+
+func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	currentClassification, err := s.db.GetDocumentClassification(r.Context(), id)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	var input documentRequest
+	if err := decodeJSON(w, r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	input.Title = strings.TrimSpace(input.Title)
+	if input.Title == "" {
+		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+	classification := currentClassification
+	if input.Classification != "" {
+		if !validClassification(input.Classification, false) {
+			writeError(w, http.StatusBadRequest, "classification must be normal or sensitive")
+			return
+		}
+		classification = input.Classification
+	}
+	if currentClassification == "secret" {
+		writeError(w, http.StatusForbidden, "secret records cannot be changed through the content API")
+		return
+	}
+	if err := validateFolder(input.Folder); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "document", id, currentClassification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	if classification != currentClassification {
+		if err := s.authorize(r.Context(), policy.ActionLocalWrite, "document", id, classification); err != nil {
+			writePolicyError(w, err)
+			return
+		}
+	}
+	record, err := s.db.UpdateDocument(r.Context(), storage.DocumentInput{
+		ID:id, Title:input.Title, Folder:input.Folder, Content:input.Content,
+		Classification:classification,
+	}, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, mapDocument(record))
+}
+
+func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
+	limit, offset, err := pageParameters(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !validTaskStatus(r.URL.Query().Get("status"), true) {
+		writeError(w, http.StatusBadRequest, "status is invalid")
+		return
+	}
+	records, err := s.db.ListTasks(r.Context(), storage.TaskFilter{
+		Status:r.URL.Query().Get("status"), ExcludeSecret:true, Limit:limit, Offset:offset,
+	}, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	result := make([]taskResponse, 0, len(records))
+	for _, record := range records {
+		if record.Classification == "secret" {
+			continue
+		}
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "task", record.ID, record.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
+		}
+		result = append(result, mapTask(record))
+	}
+	if len(records) == 0 {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "task", "", "normal"); err != nil {
+			writePolicyError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
+	var input taskRequest
+	if err := decodeJSON(w, r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	input.Title = strings.TrimSpace(input.Title)
+	if input.Title == "" || !validClassification(input.Classification, true) || !validTaskStatus(input.Status, true) {
+		writeError(w, http.StatusBadRequest, "title, valid status and a normal or sensitive classification are required")
+		return
+	}
+	id, err := newID("task_")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create task")
+		return
+	}
+	classification := input.Classification
+	if classification == "" {
+		classification = "normal"
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "task", id, classification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	due := time.Time{}
+	if input.DueAt != nil {
+		due = input.DueAt.UTC()
+	}
+	record, err := s.db.CreateTask(r.Context(), storage.TaskInput{
+		ID:id, Title:input.Title, Details:input.Details, Status:input.Status,
+		DueAt:due, Classification:classification,
+	}, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, mapTask(record))
+}
+
+func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	classification, err := s.db.GetTaskClassification(r.Context(), id)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalRead, "task", id, classification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	record, err := s.db.GetTask(r.Context(), id, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	if record.Classification == "secret" {
+		writeError(w, http.StatusForbidden, "secret records are not available through the content API")
+		return
+	}
+	writeJSON(w, http.StatusOK, mapTask(record))
+}
+
+func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	currentClassification, err := s.db.GetTaskClassification(r.Context(), id)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	var input taskRequest
+	if err := decodeJSON(w, r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	input.Title = strings.TrimSpace(input.Title)
+	if input.Title == "" || !validTaskStatus(input.Status, false) {
+		writeError(w, http.StatusBadRequest, "title and valid status are required")
+		return
+	}
+	classification := currentClassification
+	if input.Classification != "" {
+		if !validClassification(input.Classification, false) {
+			writeError(w, http.StatusBadRequest, "classification must be normal or sensitive")
+			return
+		}
+		classification = input.Classification
+	}
+	if currentClassification == "secret" {
+		writeError(w, http.StatusForbidden, "secret tasks cannot be changed through the content API")
+		return
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "task", id, currentClassification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	if classification != currentClassification {
+		if err := s.authorize(r.Context(), policy.ActionLocalWrite, "task", id, classification); err != nil {
+			writePolicyError(w, err)
+			return
+		}
+	}
+	due := time.Time{}
+	if input.DueAt != nil {
+		due = input.DueAt.UTC()
+	}
+	record, err := s.db.UpdateTask(r.Context(), storage.TaskInput{
+		ID:id, Title:input.Title, Details:input.Details, Status:input.Status,
+		DueAt:due, Classification:classification,
+	}, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, mapTask(record))
+}
+
+func (s *Server) archiveTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	classification, err := s.db.GetTaskClassification(r.Context(), id)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	if classification == "secret" {
+		writeError(w, http.StatusForbidden, "secret tasks cannot be changed through the content API")
+		return
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "task", id, classification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	if err := s.db.ArchiveTask(r.Context(), id); err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) search(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query().Get("q")
+	limit := 20
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 100 {
+			writeError(w, http.StatusBadRequest, "limit must be between 1 and 100")
+			return
+		}
+		limit = parsed
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalRead, "search", "", "normal"); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	documents, err := s.db.SearchDocuments(r.Context(), query, limit, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	tasks, err := s.db.SearchTasks(r.Context(), query, limit, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	attachments, err := s.attachments.Search(r.Context(), query, limit)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	response := searchResponse{
+		Documents: make([]documentResponse, 0, len(documents)),
+		Tasks: make([]taskResponse, 0, len(tasks)),
+		Attachments: make([]attachmentResponse, 0, len(attachments)),
+	}
+	for _, record := range documents {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "document", record.ID, record.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
+		}
+		response.Documents = append(response.Documents, mapDocument(record))
+	}
+	for _, record := range tasks {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "task", record.ID, record.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
+		}
+		response.Tasks = append(response.Tasks, mapTask(record))
+	}
+	for _, record := range attachments {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "attachment", record.ID, record.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
+		}
+		response.Attachments = append(response.Attachments, mapAttachment(record))
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) getDailyLog(w http.ResponseWriter, r *http.Request) {
+	date := r.PathValue("date")
+	if !validDailyLogDate(date) {
+		writeError(w, http.StatusBadRequest, "date must use YYYY-MM-DD")
+		return
+	}
+	id := "daily-" + date
+	classification, err := s.db.GetDocumentClassification(r.Context(), id)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalRead, "daily_log", id, classification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	record, err := s.db.GetDailyLog(r.Context(), date, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	if record.Classification == "secret" {
+		writeError(w, http.StatusForbidden, "secret daily logs are not available through the content API")
+		return
+	}
+	writeJSON(w, http.StatusOK, mapDocument(record))
+}
+
+func (s *Server) appendDailyLogEntry(w http.ResponseWriter, r *http.Request) {
+	date := r.PathValue("date")
+	if !validDailyLogDate(date) {
+		writeError(w, http.StatusBadRequest, "date must use YYYY-MM-DD")
+		return
+	}
+	var input dailyLogEntryRequest
+	if err := decodeJSON(w, r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(input.ID) == "" || strings.TrimSpace(input.Content) == "" {
+		writeError(w, http.StatusBadRequest, "entry id and content are required")
+		return
+	}
+	classification := input.Classification
+	current, classificationErr := s.db.GetDocumentClassification(r.Context(), "daily-"+date)
+	if classificationErr == nil {
+		if current == "secret" {
+			writeError(w, http.StatusForbidden, "secret daily logs cannot be changed through the content API")
+			return
+		}
+		classification = current
+	} else if !errors.Is(classificationErr, storage.ErrDocumentNotFound) {
+		writeStorageError(w, classificationErr)
+		return
+	}
+	if classification == "" {
+		classification = "normal"
+	}
+	if !validClassification(classification, false) {
+		writeError(w, http.StatusBadRequest, "classification must be normal or sensitive")
+		return
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "daily_log", "daily-"+date, classification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	record, appended, err := s.db.AppendDailyLogEntry(r.Context(), storage.DailyLogEntryInput{
+		ID:input.ID, Date:date, Content:input.Content, Classification:classification,
+	}, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	status := http.StatusOK
+	if appended {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, map[string]any{"document":mapDocument(record), "appended":appended})
+}
+
+func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAttachmentBytes+(1<<20))
+	if err := r.ParseMultipartForm(maxAttachmentBytes); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid multipart body or attachment exceeds 25 MiB")
+		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "multipart field 'file' is required")
+		return
+	}
+	defer file.Close()
+	if strings.TrimSpace(header.Filename) == "" {
+		writeError(w, http.StatusBadRequest, "attachment filename is required")
+		return
+	}
+	content, err := io.ReadAll(io.LimitReader(file, maxAttachmentBytes+1))
+	if err != nil || len(content) > maxAttachmentBytes {
+		writeError(w, http.StatusBadRequest, "attachment exceeds 25 MiB")
+		return
+	}
+	classification := r.FormValue("classification")
+	documentID := strings.TrimSpace(r.FormValue("document_id"))
+	if documentID != "" {
+		parentClassification, err := s.db.GetDocumentClassification(r.Context(), documentID)
+		if err != nil {
+			writeStorageError(w, err)
+			return
+		}
+		if parentClassification == "secret" {
+			writeError(w, http.StatusForbidden, "attachments cannot be added to secret documents through the content API")
+			return
+		}
+		if classification == "" || classificationRank(parentClassification) > classificationRank(classification) {
+			classification = parentClassification
+		}
+	}
+	if classification == "" {
+		classification = "normal"
+	}
+	if !validClassification(classification, false) {
+		writeError(w, http.StatusBadRequest, "classification must be normal or sensitive")
+		return
+	}
+	id, err := newID("att_")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create attachment")
+		return
+	}
+	if documentID != "" {
+		if err := s.authorize(r.Context(), policy.ActionLocalWrite, "document", documentID, classification); err != nil {
+			writePolicyError(w, err)
+			return
+		}
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "attachment", id, classification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	mediaType, _, mediaErr := mime.ParseMediaType(header.Header.Get("Content-Type"))
+	if mediaErr != nil || mediaType == "" {
+		mediaType = http.DetectContentType(content)
+	}
+	record, err := s.attachments.Save(r.Context(), storage.AttachmentInput{
+		ID:id, DocumentID:documentID, FileName:header.Filename,
+		MediaType:mediaType, Content:content, Classification:classification,
+	}, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, mapAttachment(record))
+}
+
+func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	classification, err := s.db.GetAttachmentClassification(r.Context(), id)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalRead, "attachment", id, classification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	record, err := s.attachments.Get(r.Context(), id, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	if record.Classification == "secret" {
+		writeError(w, http.StatusForbidden, "secret attachments are not available through the content API")
+		return
+	}
+	contentType, _, mediaErr := mime.ParseMediaType(record.MediaType)
+	if mediaErr != nil || contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename":record.FileName})
+	if disposition == "" {
+		disposition = "attachment"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", disposition)
+	w.Header().Set("Content-Length", strconv.Itoa(len(record.Content)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(record.Content)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, target any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("%w: %v", errInvalidRequest, err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%w: request must contain one JSON value", errInvalidRequest)
+	}
+	return nil
+}
+
+func pageParameters(r *http.Request) (int, int, error) {
+	limit, offset := 50, 0
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 200 {
+			return 0, 0, errors.New("limit must be between 1 and 200")
+		}
+		limit = parsed
+	}
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			return 0, 0, errors.New("offset must be zero or greater")
+		}
+		offset = parsed
+	}
+	return limit, offset, nil
+}
+
+func validDailyLogDate(value string) bool {
+	parsed, err := time.Parse("2006-01-02", value)
+	return err == nil && parsed.Format("2006-01-02") == value
+}
+
+func validateFolder(folder string) error {
+	if strings.ContainsRune(folder, 0) || strings.Contains(folder, "\\") || strings.HasPrefix(folder, "/") {
+		return errors.New("folder must be a relative logical path")
+	}
+	for _, segment := range strings.Split(folder, "/") {
+		if segment == "." || segment == ".." {
+			return errors.New("folder cannot contain dot path segments")
+		}
+	}
+	return nil
+}
+
+func validTaskStatus(value string, allowEmpty bool) bool {
+	if value == "" {
+		return allowEmpty
+	}
+	switch value {
+	case "open", "in_progress", "completed", "cancelled", "archived":
+		return true
+	default:
+		return false
+	}
+}
+
+func validClassification(value string, allowEmpty bool) bool {
+	if value == "" && allowEmpty {
+		return true
+	}
+	return value == "normal" || value == "sensitive"
+}
+
+func classificationRank(value string) int {
+	switch value {
+	case "normal":
+		return 1
+	case "sensitive":
+		return 2
+	case "secret":
+		return 3
+	default:
+		return 0
+	}
+}
+
+func newID(prefix string) (string, error) {
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		return "", fmt.Errorf("generate API record ID: %w", err)
+	}
+	return prefix + hex.EncodeToString(random), nil
+}
+
+func mapDocument(record storage.DocumentRecord) documentResponse {
+	return documentResponse{
+		ID:record.ID, Title:record.Title, Folder:record.Folder, Content:record.Content,
+		Classification:record.Classification, AgentAccess:record.AgentAccess,
+		ContentHash:record.ContentHash, CreatedAt:record.CreatedAt, UpdatedAt:record.UpdatedAt,
+	}
+}
+
+func mapTask(record storage.TaskRecord) taskResponse {
+	return taskResponse{
+		ID:record.ID, Title:record.Title, Details:record.Details, Status:record.Status,
+		DueAt:record.DueAt, CompletedAt:record.CompletedAt,
+		Classification:record.Classification, AgentAccess:record.AgentAccess,
+		CreatedAt:record.CreatedAt, UpdatedAt:record.UpdatedAt,
+	}
+}
+
+func mapAttachment(record storage.AttachmentRecord) attachmentResponse {
+	return attachmentResponse{
+		ID:record.ID, DocumentID:record.DocumentID, FileName:record.FileName,
+		MediaType:record.MediaType, SizeBytes:record.SizeBytes, SHA256:record.SHA256,
+		Classification:record.Classification, CreatedAt:record.CreatedAt,
+		DownloadURL:"/api/v1/attachments/"+url.PathEscape(record.ID),
+	}
+}
+
+func writeStorageError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, storage.ErrDocumentNotFound), errors.Is(err, storage.ErrTaskNotFound),
+		errors.Is(err, storage.ErrAttachmentNotFound):
+		writeError(w, http.StatusNotFound, "record not found")
+	case errors.Is(err, storage.ErrDailyLogEntryConflict):
+		writeError(w, http.StatusConflict, "daily log entry ID belongs to another date")
+	case errors.Is(err, storage.ErrEmptySearchQuery):
+		writeError(w, http.StatusBadRequest, "search query must contain at least one word")
+	default:
+		writeError(w, http.StatusInternalServerError, "storage operation failed")
+	}
+}
+
+func writePolicyError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errApprovalRequired):
+		writeError(w, http.StatusConflict, "operation requires owner approval")
+	case errors.Is(err, errPolicyDenied):
+		writeError(w, http.StatusForbidden, "operation denied by policy")
+	default:
+		writeError(w, http.StatusInternalServerError, "policy evaluation failed")
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error":message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}

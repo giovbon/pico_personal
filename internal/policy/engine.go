@@ -22,6 +22,7 @@ type Effect string
 
 const (
 	ActionLocalRead               Action = "local_read"
+	ActionLocalWrite              Action = "local_write"
 	ActionMemoryContext           Action = "memory_context"
 	ActionExternalModelDisclosure Action = "external_model_disclosure"
 	ActionToolExecute             Action = "tool_execute"
@@ -44,7 +45,7 @@ const (
 )
 
 var validActions = map[Action]bool{
-	ActionLocalRead: true, ActionMemoryContext: true,
+	ActionLocalRead: true, ActionLocalWrite: true, ActionMemoryContext: true,
 	ActionExternalModelDisclosure: true, ActionToolExecute: true,
 	ActionToolWrite: true, ActionDestructiveAction: true,
 	ActionExport: true, ActionRevealSecret: true,
@@ -242,9 +243,9 @@ func (e *Engine) defaultDecision(request Request) Decision {
 
 	if classification == "sensitive" {
 		switch action {
-		case ActionLocalRead:
+		case ActionLocalRead, ActionLocalWrite:
 			if request.Principal == PrincipalAdmin || request.Principal == PrincipalSystem {
-				return Decision{Effect: EffectAllow, Allowed: true, Reason: "trusted local inspection of sensitive data is allowed"}
+				return Decision{Effect: EffectAllow, Allowed: true, Reason: "trusted local administration of sensitive data is allowed"}
 			}
 		}
 		return Decision{Effect: EffectApproval, RequiresApproval: true, Reason: "sensitive data requires a scoped approval for this action"}
@@ -253,6 +254,11 @@ func (e *Engine) defaultDecision(request Request) Decision {
 	switch action {
 	case ActionLocalRead, ActionMemoryContext, ActionExternalModelDisclosure, ActionToolExecute:
 		return Decision{Effect: EffectAllow, Allowed: true, Reason: "normal data is allowed for this action"}
+	case ActionLocalWrite:
+		if request.Principal == PrincipalAdmin || request.Principal == PrincipalSystem {
+			return Decision{Effect: EffectAllow, Allowed: true, Reason: "trusted local administration is allowed"}
+		}
+		return Decision{Effect: EffectDeny, Reason: "local writes require an authenticated owner"}
 	case ActionToolWrite, ActionDestructiveAction, ActionExport, ActionRevealSecret:
 		return Decision{Effect: EffectApproval, RequiresApproval: true, Reason: "this action requires explicit confirmation"}
 	default:

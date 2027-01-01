@@ -50,6 +50,30 @@ func TestDefaultDecisionsSeparateNormalSensitiveAndSecret(t *testing.T) {
 			wantEffect: EffectAllow, wantAllowed: true,
 		},
 		{
+			name: "normal local read remains available to agent",
+			request: Request{Principal: PrincipalAgent, Action: ActionLocalRead,
+				ResourceType: "document", ResourceID: "doc-1", Classification: "normal"},
+			wantEffect: EffectAllow, wantAllowed: true,
+		},
+		{
+			name: "owner local write is allowed",
+			request: Request{Principal: PrincipalAdmin, Action: ActionLocalWrite,
+				ResourceType: "document", ResourceID: "doc-1", Classification: "normal"},
+			wantEffect: EffectAllow, wantAllowed: true,
+		},
+		{
+			name: "agent local write is denied",
+			request: Request{Principal: PrincipalAgent, Action: ActionLocalWrite,
+				ResourceType: "document", ResourceID: "doc-1", Classification: "normal"},
+			wantEffect: EffectDeny,
+		},
+		{
+			name: "owner can locally edit sensitive content",
+			request: Request{Principal: PrincipalAdmin, Action: ActionLocalWrite,
+				ResourceType: "document", ResourceID: "doc-private", Classification: "sensitive"},
+			wantEffect: EffectAllow, wantAllowed: true,
+		},
+		{
 			name: "sensitive external disclosure",
 			request: Request{Principal: PrincipalAgent, Action: ActionExternalModelDisclosure,
 				ResourceType: "memory", ResourceID: "mem-private", Classification: "sensitive",
