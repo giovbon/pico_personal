@@ -249,3 +249,23 @@ func TestSensitiveMemoryCannotHavePlaintextEmbedding(t *testing.T) {
 		t.Fatal("sensitive memory received a plaintext embedding; want trigger rejection")
 	}
 }
+
+func TestStatusBeforeMigrationIsUninitialized(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "empty.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer db.Close()
+
+	status, err := db.Status(ctx)
+	if err != nil {
+		t.Fatalf("Status() error = %v", err)
+	}
+	if status.Initialized {
+		t.Fatal("Status().Initialized = true, want false")
+	}
+	if status.CurrentVersion != 0 || status.AppliedMigrations != 0 {
+		t.Fatalf("unexpected status before migration: %+v", status)
+	}
+}
