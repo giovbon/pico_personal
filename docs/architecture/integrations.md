@@ -130,7 +130,7 @@ The approval message may contain sensitive personal data present in the tool arg
 
 The `before_tool` stage validates the request shape and passes it to PicoClaw; the dedicated `approve_tool` stage performs the actual policy evaluation and owner wait. Known read-oriented tools may pass under the default policy. Unknown tools and writes require a matching grant or Telegram approval. The principal is derived as `agent` inside the hook and is never accepted from model arguments.
 
-The `after_tool` stage captures the result and controls disclosure to the model. Sensitive or secret results, including media and artifacts, are withheld by default; this stage does not yet create a second Telegram approval after the external operation has already run. The original sanitized sensitive output is encrypted before it is withheld. Policy and owner decisions are audited with metadata and the operation digest, not raw arguments.
+The `after_tool` stage captures the result and controls disclosure to the model. Sensitive text results create a second, separate Telegram approval before the data is delivered to the model. The Telegram preview contains the exact tool arguments and the exact text result that would be disclosed. Secrets are never eligible for approval. Media and artifact results remain withheld because the current Telegram message cannot display their complete binary content. The original sanitized sensitive output is encrypted before any disclosure decision. Policy and owner decisions are audited with metadata and the operation digest, not raw arguments.
 
 Capture limitations remain:
 - Chat/session identifiers are stored as keyed pseudonyms, not raw platform IDs.
