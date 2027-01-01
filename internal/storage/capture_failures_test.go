@@ -60,6 +60,17 @@ func TestCaptureFailureQueueEncryptsClaimsReschedulesAndFailsAfterLimit(t *testi
 	if health.Pending!=0 || health.Failed!=1 {
 		t.Fatalf("failure did not move to terminal state: %+v",health)
 	}
+	requeued,err:=db.RequeueFailedCaptureFailures(ctx)
+	if err!=nil{t.Fatalf("RequeueFailedCaptureFailures() error = %v",err)}
+	if requeued!=1{t.Fatalf("requeued count = %d, want 1",requeued)}
+	claimed,err=db.ClaimDueCaptureFailures(ctx,time.Now().UTC(),2*time.Minute,10,keyring)
+	if err!=nil{t.Fatalf("ClaimDueCaptureFailures(after requeue) error = %v",err)}
+	if len(claimed)!=1 || claimed[0].Attempts!=1{
+		t.Fatalf("manual requeue did not reset attempt count: %+v",claimed)
+	}
+	if err:=db.FinishCaptureFailure(ctx,"cap_runtime_1",true,"",time.Time{},2);err!=nil{
+		t.Fatalf("FinishCaptureFailure(after manual requeue) error = %v",err)
+	}
 }
 
 func TestCaptureFailureCanBeResolvedAndLeaseRecoversAfterExpiry(t *testing.T) {
