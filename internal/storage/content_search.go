@@ -16,6 +16,9 @@ var (
 	searchWordPattern = regexp.MustCompile("[\\p{L}\\p{N}_]+")
 )
 
+const documentSearchColumns = "documents.id, documents.title, documents.folder, documents.content, documents.classification, documents.agent_access, documents.content_hash, documents.source_tool_run_id, documents.sealed_payload, documents.encryption_key_id, documents.created_at, documents.updated_at, documents.deleted_at"
+const taskSearchColumns = "tasks.id, tasks.title, tasks.details, tasks.status, tasks.due_at, tasks.completed_at, tasks.source_event_id, tasks.classification, tasks.agent_access, tasks.sealed_payload, tasks.encryption_key_id, tasks.created_at, tasks.updated_at"
+
 // compileFTSQuery converts user input into quoted FTS5 terms, preventing raw
 // operators and column syntax from changing the intended search expression.
 func compileFTSQuery(query string) (string, error) {
@@ -63,7 +66,7 @@ func (db *DB) SearchDocuments(ctx context.Context, query string, limit int, keyr
 	if err != nil {
 		return nil, err
 	}
-	sqlQuery := "SELECT " + documentColumns +
+	sqlQuery := "SELECT " + documentSearchColumns +
 		" FROM documents_fts JOIN documents ON documents.rowid = documents_fts.rowid" +
 		" WHERE documents_fts MATCH ? AND documents.classification = 'normal' AND documents.deleted_at IS NULL" +
 		" ORDER BY bm25(documents_fts), documents.updated_at DESC LIMIT ?"
@@ -100,7 +103,7 @@ func (db *DB) SearchTasks(ctx context.Context, query string, limit int, keyring 
 	if err != nil {
 		return nil, err
 	}
-	sqlQuery := "SELECT " + taskColumns +
+	sqlQuery := "SELECT " + taskSearchColumns +
 		" FROM tasks_fts JOIN tasks ON tasks.rowid = tasks_fts.rowid" +
 		" WHERE tasks_fts MATCH ? AND tasks.classification = 'normal'" +
 		" ORDER BY bm25(tasks_fts), tasks.updated_at DESC LIMIT ?"
