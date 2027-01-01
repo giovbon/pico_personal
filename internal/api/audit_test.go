@@ -31,7 +31,7 @@ func TestAuditEndpointIsAuthenticatedFilteredAndRedacted(t *testing.T) {
 			Reason: "Disclosure requested for pessoa@example.com with Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345.",
 			Destination: "pessoa@example.com",
 			OperationDigest: strings.Repeat("a", 64),
-			DetailsJSON: `{"classification":"sensitive","tool":"mail_send","api_key":"sk-abcdefghijklmnopqrstuvwxyz0123456789","note":"pessoa@example.com"}`,
+			DetailsJSON: `{"classification":"sensitive","tool":"mail_send","policy_id":"pessoa@example.com","api_key":"sk-abcdefghijklmnopqrstuvwxyz0123456789","note":"pessoa@example.com"}`,
 			CreatedAt: base.Add(time.Minute),
 		},
 		{
@@ -90,6 +90,9 @@ func TestAuditEndpointIsAuthenticatedFilteredAndRedacted(t *testing.T) {
 	}
 	if _, exists := record.Details["api_key"]; exists {
 		t.Fatalf("credential detail was returned: %+v", record.Details)
+	}
+	if _, exists := record.Details["policy_id"]; exists {
+		t.Fatalf("non-identifier policy detail was returned: %+v", record.Details)
 	}
 	if _, exists := record.Details["note"]; exists {
 		t.Fatalf("unapproved detail key was returned: %+v", record.Details)
