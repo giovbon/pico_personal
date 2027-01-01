@@ -447,3 +447,82 @@ func TestServeProcessHookEnforcesPolicyBeforeToolExecution(t *testing.T) {
 		}
 	}
 }
+
+func TestEvaluateBeforeToolFailsClosedWithoutConversationIdentity(t *testing.T) {
+	recorder, db, _, _ := newTestRecorder(t)
+	engine, err := policy.NewEngine(db)
+	if err != nil {
+		t.Fatalf("policy.NewEngine() error = %v", err)
+	}
+
+	payload := beforeToolPayload{
+		Meta: hookMeta{TurnID: "turn-no-chat"},
+		Tool: "read_note",
+		Arguments: map[string]any{"note_id": "note-1"},
+	}
+	result, err := recorder.EvaluateBeforeTool(context.Background(), engine, payload)
+	if err == nil {
+		t.Fatal("EvaluateBeforeTool() accepted a request with no session or chat identity")
+	}
+	if result.Action != "" {
+		t.Fatalf("result = %+v, want no allow decision on identity error", result)
+	}
+}
+
+func TestServeProcessHookWithPolicyBlocksWriteAndAllowsRead(t *testing.T) {
+	recorder, db, _, _ := newTestRecorder(t)
+	engine, err := policy.NewEngine(db)
+	if err != nil {
+		t.Fatalf("policy.NewEngine() error = %v", err)
+	}
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"hook.hello","params":{"name":"pico-personal","version":1,"modes":["observe","tool"]}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"hook.before_tool","params":{"Meta":{"AgentID":"main","TurnID":"turn-policy","SessionKey":"session-policy"},"Context":{"Inbound":{"Channel":"telegram","Account":"bot","ChatID":"456"}},"Tool":"read_note","Arguments":{"note_id":"note-1"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"hook.before_tool","params":{"Meta":{"AgentID":"main","TurnID":"turn-policy","SessionKey":"session-policy"},"Context":{"Inbound":{"Channel":"telegram","Account":"bot","ChatID":"456"}},"Tool":"save_note","Arguments":{"content":"new note"}}}`,
+	}, "\n") + "\n"
+
+	var output bytes.Buffer
+	var diagnostics bytes.Buffer
+	if err := ServeProcessHookWithPolicy(
+		context.Background(), recorder, engine,
+		strings.NewReader(input), &output, &diagnostics,
+	); err != nil {
+		t.Fatalf("ServeProcessHookWithPolicy() error = %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("JSON-RPC response count = %d, want 3; output=%q", len(lines), output.String())
+	}
+	expected := []string{"", "continue", "deny_tool"}
+	for i, line := range lines {
+		var response struct {
+			ID uint64 `json:"id"`
+			Result struct {
+				Action string `json:"action"`
+				Reason string `json:"reason"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(line), &response); err != nil {
+			t.Fatalf("decode response %d: %v", i, err)
+		}
+		if response.ID != uint64(i+1) {
+			t.Fatalf("response %d ID = %d, want %d", i, response.ID, i+1)
+		}
+		if response.Result.Action != expected[i] {
+			t.Fatalf("response %d action = %q, want %q", i, response.Result.Action, expected[i])
+		}
+		if i == 2 && !strings.Contains(response.Result.Reason, "owner approval") {
+			t.Fatalf("blocked write reason = %q, want owner approval explanation", response.Result.Reason)
+		}
+	}
+
+	audit, err := db.ListAuditEntries(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("ListAuditEntries() error = %v", err)
+	}
+	if len(audit) != 2 {
+		t.Fatalf("audit entries = %d, want 2 tool decisions", len(audit))
+	}
+}
