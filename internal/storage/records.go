@@ -250,7 +250,7 @@ func (db *DB) InsertToolRun(ctx context.Context, input ToolRunInput, keyring *se
 		"classification, agent_access, arguments_json, result_text, " +
 		"sealed_payload, encryption_key_id, external_ref, approval_required, " +
 		"approval_grant_id, started_at, finished_at" +
-		") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+		") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING"
 	_, err = db.sql.ExecContext(ctx, query,
 		input.ID, nullableString(input.ConversationID), nullableString(input.TurnID),
 		nullableString(input.SourceEventID), input.ToolName, input.Status,
