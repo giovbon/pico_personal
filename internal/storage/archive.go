@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -571,12 +570,3 @@ func (store *AttachmentStore) ImportMarkdownArchive(ctx context.Context, data []
 	return summary, nil
 }
 
-// archiveDocumentExists is kept small and package-private so imports can
-// distinguish an existing soft-deleted row from a genuinely unused identifier.
-func archiveDocumentExists(ctx context.Context, db *sql.DB, id string) (bool, error) {
-	var exists int
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM documents WHERE id = ?", id).Scan(&exists); err != nil {
-		return false, err
-	}
-	return exists != 0, nil
-}
