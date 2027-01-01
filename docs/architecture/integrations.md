@@ -64,7 +64,9 @@ Do not rewrite every tool as a native Go module. Initially support existing MCP 
 
 ## Enabling the PicoClaw process hook
 
-PicoPersonal's `hook` command implements PicoClaw's JSON-RPC-over-stdio process-hook protocol. Add a process entry to the existing PicoClaw configuration; preserve any other hook registrations already present.
+PicoPersonal's `hook` command implements the PicoClaw JSON-RPC-over-stdio process-hook protocol. Add a process entry to the existing PicoClaw configuration; preserve other hook registrations already present.
+
+Enable all three stages: `before_tool`, `approve_tool` and `after_tool`. The approval stage is the authorization boundary: it pauses the original tool call and returns allow/deny before the tool runs. The hook accepts both the current `name`/`args` payload shape and the older `tool`/`arguments` form, and returns both `allow` and `approved` for protocol compatibility.
 
 Example configuration fragment:
 
@@ -72,45 +74,67 @@ Example configuration fragment:
 {
   "hooks": {
     "enabled": true,
+    "defaults": {
+      "approval_timeout_ms": 100000
+    },
     "processes": {
       "pico-personal": {
         "enabled": true,
         "transport": "stdio",
         "command": ["/absolute/path/to/pico-personal", "hook"],
         "observe": [
-          "turn_start",
-          "turn_end",
           "tool_exec_start",
+          "tool_exec_end",
           "tool_exec_skipped"
         ],
-        "intercept": ["after_tool"]
+        "intercept": ["before_tool", "approve_tool", "after_tool"]
       }
     }
   }
 }
 ```
 
-The hook inherits the parent process environment. Set `PICO_PERSONAL_DB` and `PICO_PERSONAL_KEY_FILE` in the PicoClaw service environment, or pass `--db` and `--key-file` in the command array. The command now initializes both the capture recorder and the backend Policy Engine. Initialize and back up the master key before enabling capture:
+The hook inherits the parent process environment. Set `PICO_PERSONAL_DB` and `PICO_PERSONAL_KEY_FILE` in the PicoClaw service environment, or pass `--db` and `--key-file` in the command array. Initialize and back up the master key before enabling capture:
 
 ```sh
 pico-personal security init-key
 pico-personal db migrate
 ```
 
-The recorder captures turn start/end and tool lifecycle events. LLM request/response iterations are intentionally ignored so they do not create duplicate conversation messages. Tool arguments and results are captured through `after_tool`.
+### Telegram owner approval service
 
-The same process enforces the Policy Engine at `before_tool`, before PicoClaw executes the requested operation, and at `after_tool`, before a result is returned to the model. It does not modify tool names or arguments. A small allowlist of known read-oriented tools may execute for normal data. Mixed tools such as `gcal` are considered read-only only for explicitly recognized read verbs. Unknown tools and other operations are classified as writes and require an explicit one-time owner grant. E-mail/CPF content in arguments or results is classified as sensitive and requires approval; calendar and newsletter/e-mail reader results are also treated as sensitive by tool category even when no identifier is detected. Credential-like material is classified as secret and is never passed to the model. Media and artifact results are treated as sensitive by default.
+The approval service is a separate process. It polls Telegram using a **dedicated approval bot token**, not the token used by PicoClaw. This prevents the two processes from competing for the same bot's update stream. The dedicated bot must use long polling (no configured webhook), and the owner must open it and send `/start) once before the first request.
 
-When the `before_tool` decision is deny or approval-required without a matching grant, the process hook returns PicoClaw's `deny_tool` action. The agent receives a denial result and the tool is not executed. When the `after_tool` decision is deny or approval-required, the hook returns PicoClaw's `modify` action and replaces the tool output with a generic withheld message, clearing user-facing text and media before they can be sent to the model or chat. The original sanitized output is stored encrypted when classified sensitive/secret. Policy decisions are audited with metadata only; raw arguments and content are not written to the audit log.
+Configure the following values in the environment of the approval service:
 
-PicoClaw uses one tool-interception switch for both before/after callbacks. Therefore enabling `after_tool` also invokes `before_tool`; PicoPersonal uses both callbacks for policy enforcement and encrypted capture. The hook is not an approval UI: it enforces existing rules and consumes valid grants, but it does not ask the owner for approval itself.
+- `PICO_PERSONAL_TELEGRAM_APPROVAL_BOT_TOKEN`: token for the dedicated approval bot.
+- `PICO_PERSONAL_TELEGRAM_OWNER_ID`: the owner's numeric Telegram user ID.
+- `PICO_PERSONAL_DB`: the same SQLite database used by the PicoClaw hook.
+- `PICO_PERSONAL_KEY_FILE`: the same master-key file used by the hook.
 
-### Capture scope and limitations
+Start the service alongside PicoClaw:
 
+```sh
+pico-personal approvals serve
+```
+
+The hook waits up to 90 seconds by default. Set `PICO_PERSONAL_APPROVAL_WAIT` to a Go duration such as `60s` or `90s` to change it. Keep the PicoClaw `approval_timeout_ms` larger than this wait (the example uses 100 seconds) so the outer runtime does not time out first.
+
+When a policy decision requires approval, PicoPersonal stores the exact operation payload encrypted with AES-256-GCM, sends a private Telegram message with the tool, action and arguments, and adds one-use Approve/Reject buttons. The callback contains only an opaque request ID. The bot validates both the numeric sender ID and the private chat ID against the configured owner. Approval is accepted only while the request is pending and before expiry.
+
+The owner decision is authenticated with a keyed HMAC. The hook verifies that proof, creates a grant bound to the same principal, operation digest, action, tool, conversation and turn, then immediately consumes that grant atomically. A changed payload, replayed callback, expired request, invalid proof, unavailable bot or failed policy check does not authorize the tool. Approval grants are one-use and are not reusable by another tool call.
+
+The approval message may contain sensitive personal data present in the tool arguments. Telegram is an external cloud service; enable this channel only if sending the approval preview to Telegram is acceptable. Credential-like values are classified as secrets and denied rather than sent for approval. Avoid putting credentials in model-generated tool arguments.
+
+### Enforcement behavior and limitations
+
+The `before_tool` stage validates the request shape and passes it to PicoClaw; the dedicated `approve_tool` stage performs the actual policy evaluation and owner wait. Known read-oriented tools may pass under the default policy. Unknown tools and writes require a matching grant or Telegram approval. The principal is derived as `agent` inside the hook and is never accepted from model arguments.
+
+The `after_tool` stage captures the result and controls disclosure to the model. Sensitive or secret results, including media and artifacts, are withheld by default; this stage does not yet create a second Telegram approval after the external operation has already run. The original sanitized sensitive output is encrypted before it is withheld. Policy and owner decisions are audited with metadata and the operation digest, not raw arguments.
+
+Capture limitations remain:
 - Chat/session identifiers are stored as keyed pseudonyms, not raw platform IDs.
-- Obvious credential patterns are redacted locally. E-mail addresses and valid Brazilian CPF values are classified as sensitive and encrypted. This is a conservative heuristic, not a complete personal-data detector; it must not be treated as a replacement for explicit classification or review.
+- E-mail addresses and valid Brazilian CPF values are heuristically classified as sensitive. This is not complete DLP and must not be treated as a universal detector.
 - Attachments are currently represented by the media count in the turn-start event. Their bytes and full attachment metadata are not imported by this hook.
-- Asynchronous tool acknowledgements are stored with status `running` and no finish timestamp. Correlating a later completion callback is not implemented yet.
-- As the owner approval UI/Telegram flow is not implemented yet, write operations and sensitive disclosure operations that require approval are denied unless a matching grant has already been created through a trusted administrative integration. This currently includes note writes such as `save_note` and `append_note`; they are not silently allowed.
-- Credential-like values in model-generated tool arguments are denied. Tools should obtain credentials from their own trusted environment/secret injection and must not ask the model to include API keys in arguments.
-- Runtime capture writes are best-effort and errors are sent to the hook's stderr. Policy evaluation errors fail closed by returning `deny_tool`. Durable capture retry queues and an administration health view remain future work.
+- Asynchronous tool acknowledgements remain `running`; correlation with later completion is not implemented.
+- Capture writes are best-effort. Policy evaluation and approval errors fail closed.
