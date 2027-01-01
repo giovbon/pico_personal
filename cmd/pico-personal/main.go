@@ -316,105 +316,33 @@ func runSecurity(args []string) error {
 	return nil
 }
 
-func defaultAPIListenAddress() string {
+func defaultAPIListenAddress() string { return currentConfig().APIListenAddress }
+func defaultAPIAllowRemote() bool { return currentConfig().APIAllowRemote }
+func defaultAPIToken() string { return currentConfig().APIToken }
+func defaultTelegramApprovalBotToken() string { return currentConfig().TelegramApprovalBotToken }
+func defaultTelegramOwnerID() string { return currentConfig().TelegramOwnerID }
+func defaultMasterKeyID() string { return currentConfig().MasterKeyID }
+func defaultApprovalWait() time.Duration { return currentConfig().ApprovalWait }
+func defaultAPITokenPath() string { return currentConfig().APITokenFile }
+func defaultAttachmentPath() string { return currentConfig().AttachmentDir }
+func defaultMasterKeyPath() string { return currentConfig().MasterKeyPath }
+func currentConfig() config.Config {
 	cfg, err := config.Load()
-	if err != nil { return "127.0.0.1:8787" }
-	return cfg.APIListenAddress
+	if err == nil {
+		return cfg
+	}
+	return config.Config{
+		DatabasePath: config.DefaultDatabasePath(),
+		MasterKeyPath: config.DefaultMasterKeyPath(),
+		MasterKeyID: "local-v1",
+		AttachmentDir: config.DefaultAttachmentPath(),
+		APIListenAddress: "127.0.0.1:8787",
+		APITokenFile: config.DefaultAPITokenPath(),
+		ApprovalWait: 90 * time.Second,
+	}
 }
 
-func defaultAPIAllowRemote() bool {
-	cfg, err := config.Load()
-	return err == nil && cfg.APIAllowRemote
-}
-
-func defaultAPIToken() string {
-	cfg, err := config.Load()
-	if err != nil { return "" }
-	return cfg.APIToken
-}
-
-func defaultTelegramApprovalBotToken() string {
-	cfg, err := config.Load()
-	if err != nil { return "" }
-	return cfg.TelegramApprovalBotToken
-}
-
-func defaultTelegramOwnerID() string {
-	cfg, err := config.Load()
-	if err != nil { return "" }
-	return cfg.TelegramOwnerID
-}
-
-func defaultMasterKeyID() string {
-	cfg, err := config.Load()
-	if err != nil { return "local-v1" }
-	return cfg.MasterKeyID
-}
-
-func defaultApprovalWait() time.Duration {
-	cfg, err := config.Load()
-	if err != nil { return 90 * time.Second }
-	return cfg.ApprovalWait
-}
-
-func defaultAPITokenPath() string {
-	if configured := os.Getenv("PICO_PERSONAL_API_TOKEN_FILE"); configured != "" {
-		return configured
-	}
-	if configHome := os.Getenv("XDG_CONFIG_HOME"); configHome != "" {
-		return filepath.Join(configHome, "pico-personal", "api.token")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".", "config", "api.token")
-	}
-	return filepath.Join(home, ".config", "pico-personal", "api.token")
-}
-
-func defaultAttachmentPath() string {
-	if configured := os.Getenv("PICO_PERSONAL_ATTACHMENTS"); configured != "" {
-		return configured
-	}
-	if dataHome := os.Getenv("XDG_DATA_HOME"); dataHome != "" {
-		return filepath.Join(dataHome, "pico-personal", "attachments")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".", "data", "attachments")
-	}
-	return filepath.Join(home, ".local", "share", "pico-personal", "attachments")
-}
-
-func defaultMasterKeyPath() string {
-	if configured := os.Getenv("PICO_PERSONAL_KEY_FILE"); configured != "" {
-		return configured
-	}
-	if configHome := os.Getenv("XDG_CONFIG_HOME"); configHome != "" {
-		return filepath.Join(configHome, "pico-personal", "master.key")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".", "config", "master.key")
-	}
-	return filepath.Join(home, ".config", "pico-personal", "master.key")
-}
-
-func defaultDatabasePath() string {
-	if configured := os.Getenv("PICO_PERSONAL_DB"); configured != "" {
-		return configured
-	}
-
-	if dataHome := os.Getenv("XDG_DATA_HOME"); dataHome != "" {
-		return filepath.Join(dataHome, "pico-personal", "personal.db")
-	}
-
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".", "data", "personal.db")
-	}
-	return filepath.Join(home, ".local", "share", "pico-personal", "personal.db")
-}
-
+func defaultDatabasePath() string { return currentConfig().DatabasePath }
 func printUsage() {
 	fmt.Println(`PicoPersonal
 
