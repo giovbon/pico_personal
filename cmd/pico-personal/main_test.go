@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/giovbon/pico_personal/internal/security"
+	"github.com/giovbon/pico_personal/internal/storage"
 )
 
 func TestAPIListenAddressRequiresLoopbackByDefault(t *testing.T) {
@@ -135,4 +141,42 @@ func parseEnvironmentForTest(entries []string) map[string]string {
 		}
 	}
 	return values
+}
+
+func TestCredentialSetImportsFromEnvironmentAndEncryptsValue(t *testing.T) {
+	t.Setenv("PICO_IMPORT_CALENDAR_TOKEN", "calendar-token-from-environment")
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "credentials.db")
+	keyPath := filepath.Join(root, "config", "master.key")
+	const keyID = "credential-cli-test-v1"
+
+	err := runCredentialSet(context.Background(), []string{
+		"--provider", "calendar",
+		"--name", "CALENDAR_API_TOKEN",
+		"--from-env", "PICO_IMPORT_CALENDAR_TOKEN",
+		"--db", dbPath,
+		"--key-file", keyPath,
+		"--key-id", keyID,
+	})
+	if err != nil {
+		t.Fatalf("runCredentialSet() error = %v", err)
+	}
+
+	db, err := storage.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatalf("storage.Open() error = %v", err)
+	}
+	defer db.Close()
+	keyring, err := security.LoadOrCreate(keyPath, keyID)
+	if err != nil {
+		t.Fatalf("LoadOrCreate() error = %v", err)
+	}
+	values, err := db.ResolveCredentialEnvironment(context.Background(), "calendar", keyring)
+	if err != nil {
+		t.Fatalf("ResolveCredentialEnvironment() error = %v", err)
+	}
+	defer wipeCredentialMap(values)
+	if !bytes.Equal(values["CALENDAR_API_TOKEN"], []byte("calendar-token-from-environment")) {
+		t.Fatal("credential CLI did not import the expected environment value")
+	}
 }
