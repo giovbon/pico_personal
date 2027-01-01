@@ -15,7 +15,9 @@ type beforeToolPayload struct {
 	Meta      hookMeta        `json:"meta"`
 	Context   *hookContext    `json:"context"`
 	Tool      string          `json:"tool"`
+	Name      string          `json:"name"`
 	Arguments map[string]any  `json:"arguments"`
+	Args      map[string]any  `json:"args"`
 	Channel   string          `json:"channel"`
 	ChatID    string          `json:"chat_id"`
 }
