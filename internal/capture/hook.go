@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"strings"
 
+	"github.com/giovbon/pico_personal/internal/approval"
 	"github.com/giovbon/pico_personal/internal/policy"
 )
 
@@ -50,6 +52,20 @@ func ServeProcessHookWithPolicy(
 	output io.Writer,
 	diagnostics io.Writer,
 ) error {
+	return ServeProcessHookWithApproval(ctx, recorder, engine, nil, input, output, diagnostics)
+}
+
+// ServeProcessHookWithApproval adds the Telegram-backed human approval stage.
+// A nil manager still permits policy-allowed operations but denies approval-required ones.
+func ServeProcessHookWithApproval(
+	ctx context.Context,
+	recorder *Recorder,
+	engine *policy.Engine,
+	approvalManager *approval.Manager,
+	input io.Reader,
+	output io.Writer,
+	diagnostics io.Writer,
+) error {
 	if recorder == nil {
 		return errors.New("capture recorder is required")
 	}
@@ -78,9 +94,18 @@ func ServeProcessHookWithPolicy(
 		switch request.Method {
 		case "hook.hello":
 			if err := writeRPCResult(writer, request.ID, map[string]any{
-				"ok": true, "name": "pico-personal", "version": 1,
+				"name": "pico-personal", "protocol_version": 1,
 			}); err != nil {
 				return err
+			}
+		case "hook.event":
+			// Current PicoClaw process hooks use hook.event for observer updates.
+			// Acknowledge events even when the current payload is not one of the
+			// legacy turn-boundary records persisted by this capture adapter.
+			if request.ID != 0 {
+				if err := writeRPCResult(writer, request.ID, map[string]any{}); err != nil {
+					return err
+				}
 			}
 		case "hook.runtime_event":
 			var event RuntimeEvent
@@ -92,34 +117,51 @@ func ServeProcessHookWithPolicy(
 				logWriter.Printf("persist runtime event %q: %v", event.Kind, err)
 			}
 		case "hook.before_tool":
-			// PicoClaw's InterceptTool option enables both before and after callbacks.
-			// Evaluate policy here, before any tool arguments are executed.
+			// before_tool is not an authorization boundary: PicoClaw invokes the
+			// dedicated approve_tool stage immediately before execution. Keep this
+			// stage side-effect-free so a one-use grant is not consumed twice.
+			var payload beforeToolPayload
 			result := toolPolicyResult{Action: "continue"}
-			if engine != nil {
-				var payload beforeToolPayload
-				if err := json.Unmarshal(request.Params, &payload); err != nil {
-					result = toolPolicyResult{
-						Action: "deny_tool",
-						Reason: "Invalid tool request; operation blocked by policy.",
-					}
-					logWriter.Printf("decode before_tool request: blocked")
+			decodeErr := json.Unmarshal(request.Params, &payload)
+			if decodeErr == nil {
+				normalizeToolPayload(&payload)
+			}
+			if decodeErr != nil || strings.TrimSpace(payload.Tool) == "" {
+				result = toolPolicyResult{Action: "deny_tool", Reason: "Invalid tool request; operation blocked."}
+			}
+			if request.ID != 0 {
+				if err := writeRPCResult(writer, request.ID, map[string]any{
+					"action": result.Action, "reason": result.Reason, "args": payload.Arguments,
+				}); err != nil {
+					return err
+				}
+			}
+		case "hook.approve_tool":
+			var payload beforeToolPayload
+			approved := false
+			reason := "Tool approval policy is unavailable; operation blocked."
+			decodeErr := json.Unmarshal(request.Params, &payload)
+			if decodeErr == nil {
+				normalizeToolPayload(&payload)
+			}
+			if decodeErr != nil || strings.TrimSpace(payload.Tool) == "" {
+				reason = "Invalid approval request; operation blocked."
+				logWriter.Printf("decode approve_tool request: blocked")
+			} else if engine == nil {
+				reason = "Policy engine is unavailable; operation blocked."
+			} else {
+				allowed, decisionReason, err := recorder.AuthorizeTool(ctx, engine, approvalManager, payload)
+				if err != nil {
+					logWriter.Printf("tool approval failed for %q: blocked", payload.Tool)
+					reason = "Approval could not be verified; operation blocked."
 				} else {
-					evaluated, err := recorder.EvaluateBeforeTool(ctx, engine, payload)
-					if err != nil {
-						result = toolPolicyResult{
-							Action: "deny_tool",
-							Reason: "Policy evaluation failed; operation blocked.",
-						}
-						logWriter.Printf("policy evaluation failed for tool %q: blocked", payload.Tool)
-					} else {
-						result = evaluated
-					}
+					approved = allowed
+					reason = decisionReason
 				}
 			}
 			if request.ID != 0 {
 				if err := writeRPCResult(writer, request.ID, map[string]any{
-					"action": result.Action,
-					"reason": result.Reason,
+					"approved": approved, "allow": approved, "reason": reason,
 				}); err != nil {
 					return err
 				}
@@ -134,6 +176,7 @@ func ServeProcessHookWithPolicy(
 				}
 				continue
 			}
+			normalizeAfterToolPayload(&payload)
 			if err := recorder.RecordAfterTool(ctx, payload); err != nil {
 				logWriter.Printf("persist after_tool result: blocked")
 				if err := writeRPCResult(writer, request.ID, withheldToolResult("Tool output could not be safely recorded and was withheld.", payload.Result != nil && payload.Result.Async)); err != nil {
@@ -144,12 +187,12 @@ func ServeProcessHookWithPolicy(
 
 			result := map[string]any{"action": "continue"}
 			if engine != nil {
-				disclosure, err := recorder.EvaluateAfterTool(ctx, engine, payload)
+				allowed, reason, err := recorder.AuthorizeAfterTool(ctx, engine, approvalManager, payload)
 				if err != nil {
 					logWriter.Printf("tool-result disclosure policy failed for %q: withheld", payload.Tool)
-					result = withheldToolResult("Tool output was withheld because its disclosure policy could not be verified.", payload.Result != nil && payload.Result.Async)
-				} else if disclosure.Action == "modify" {
-					result = withheldToolResult(disclosure.Reason, payload.Result != nil && payload.Result.Async)
+					result = withheldToolResult("Tool output was withheld because its disclosure could not be verified.", payload.Result != nil && payload.Result.Async)
+				} else if !allowed {
+					result = withheldToolResult(reason, payload.Result != nil && payload.Result.Async)
 				}
 			}
 			if err := writeRPCResult(writer, request.ID, result); err != nil {

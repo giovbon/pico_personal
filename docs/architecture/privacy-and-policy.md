@@ -72,9 +72,11 @@ The authenticated owner can inspect all stored records, including encrypted sens
 
 Administrative access does not mean the LLM may access the same data.
 
-The Policy Engine is connected to PicoClaw's `before_tool` and `after_tool` process-hook callbacks. Before execution, the hook denies operations that are not allowed or lack a matching one-time grant. After execution, it evaluates disclosure of tool results to the model and replaces sensitive/secret or otherwise unauthorized results with a generic withheld response, removing user-facing text and media. Sensitive outputs are captured encrypted before the result is modified.
+The Policy Engine is connected to PicoClaw's `before_tool`, `approve_tool` and `after_tool` process-hook stages. The actual authorization boundary is `approve_tool`, which runs before the tool executes. When policy requires human approval, the hook stores the exact operation encrypted, waits for the owner decision from the Telegram approval service, verifies a keyed HMAC proof, issues a digest-bound one-operation grant and immediately consumes it. Invalid, missing, expired, replayed or mismatched decisions fail closed.
 
-The web/Telegram approval UI is not implemented yet. Therefore operations that require approval remain blocked unless a matching grant has been issued through a trusted administrative integration. The current hook does not ask the owner for approval itself.
+The Telegram service uses a separate bot token and accepts callbacks only from the configured numeric owner ID in that bot's private chat. The callback data contains only an opaque request ID. Requests expire, state transitions are atomic and audited, and the HMAC proof prevents a direct SQLite status edit from forging an approval. The approval preview may contain sensitive personal data from tool arguments; Telegram is an external cloud service, so this disclosure must be explicitly accepted by the owner. Secrets/credentials are not eligible for approval and must not be sent to Telegram.
+
+After execution, `after_tool` evaluates disclosure of tool results to the model. Sensitive text results require a separate Telegram approval bound to the exact output digest before they can reach the model. The Telegram preview shows the full tool arguments and full text result; if that preview cannot fit completely, the result remains withheld. Secrets are never eligible for approval, and media/artifact results remain withheld until the owner can inspect their actual content. Unapproved or invalid disclosures are replaced with a generic withheld response and user-facing text/media are removed. Sensitive outputs are captured encrypted before any disclosure decision.
 
 ## Audit and redaction
 
