@@ -315,8 +315,8 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Title = strings.TrimSpace(input.Title)
-	if input.Title == "" {
-		writeError(w, http.StatusBadRequest, "title is required")
+	if input.Title == "" || !validTaskStatus(input.Status, false) {
+		writeError(w, http.StatusBadRequest, "title and valid status are required")
 		return
 	}
 	classification := currentClassification
@@ -362,6 +362,10 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !validTaskStatus(r.URL.Query().Get("status"), true) {
+		writeError(w, http.StatusBadRequest, "status is invalid")
+		return
+	}
 	records, err := s.db.ListTasks(r.Context(), storage.TaskFilter{
 		Status:r.URL.Query().Get("status"), Limit:limit, Offset:offset,
 	}, s.keyring)
@@ -399,8 +403,8 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Title = strings.TrimSpace(input.Title)
-	if input.Title == "" || !validClassification(input.Classification, true) {
-		writeError(w, http.StatusBadRequest, "title and a normal or sensitive classification are required")
+	if input.Title == "" || !validClassification(input.Classification, true) || !validTaskStatus(input.Status, true) {
+		writeError(w, http.StatusBadRequest, "title, valid status and a normal or sensitive classification are required")
 		return
 	}
 	id, err := newID("task_")
@@ -807,6 +811,18 @@ func validateFolder(folder string) error {
 		}
 	}
 	return nil
+}
+
+func validTaskStatus(value string, allowEmpty bool) bool {
+	if value == "" {
+		return allowEmpty
+	}
+	switch value {
+	case "open", "in_progress", "completed", "cancelled", "archived":
+		return true
+	default:
+		return false
+	}
 }
 
 func validClassification(value string, allowEmpty bool) bool {
