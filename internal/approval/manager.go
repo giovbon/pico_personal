@@ -63,10 +63,6 @@ func (m *Manager) Authorize(ctx context.Context, request policy.Request, operati
 	if policy.ComputeOperationDigest(operation) != request.OperationDigest {
 		return false, "tool operation digest did not match its payload", errors.New("tool approval digest mismatch")
 	}
-	if !approvalPreviewFits(operation) {
-		return false, "approval arguments cannot fit in a complete Telegram preview; operation blocked", nil
-	}
-
 	decision, err := m.engine.Evaluate(ctx, request)
 	if err != nil {
 		return false, "policy evaluation failed", fmt.Errorf("evaluate approval request: %w", err)
@@ -76,6 +72,9 @@ func (m *Manager) Authorize(ctx context.Context, request policy.Request, operati
 	}
 	if decision.Effect != policy.EffectApproval && !decision.RequiresApproval {
 		return false, decision.Reason, nil
+	}
+	if !approvalPreviewFits(operation) {
+		return false, "approval arguments cannot fit in a complete Telegram preview; operation blocked", nil
 	}
 
 	requestID, err := newRequestID()
