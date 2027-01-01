@@ -252,12 +252,14 @@ func (e *Engine) defaultDecision(request Request) Decision {
 	}
 
 	switch action {
-	case ActionLocalRead, ActionLocalWrite:
+	case ActionLocalRead, ActionMemoryContext, ActionExternalModelDisclosure, ActionToolExecute:
+		return Decision{Effect: EffectAllow, Allowed: true, Reason: "normal data is allowed for this action"}
+	case ActionLocalWrite:
 		if request.Principal == PrincipalAdmin || request.Principal == PrincipalSystem {
 			return Decision{Effect: EffectAllow, Allowed: true, Reason: "trusted local administration is allowed"}
 		}
 		return Decision{Effect: EffectDeny, Reason: "local writes require an authenticated owner"}
-	case ActionMemoryContext, ActionExternalModelDisclosure, ActionToolExecute:
+	case ActionToolExecute:
 		return Decision{Effect: EffectAllow, Allowed: true, Reason: "normal data is allowed for this action"}
 	case ActionToolWrite, ActionDestructiveAction, ActionExport, ActionRevealSecret:
 		return Decision{Effect: EffectApproval, RequiresApproval: true, Reason: "this action requires explicit confirmation"}
