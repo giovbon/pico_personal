@@ -173,6 +173,7 @@ func runCapture(ctx context.Context, args []string) error {
 	keyID := flags.String("key-id", defaultMasterKeyID(), "master key identifier")
 	limit := flags.Int("limit", 20, "maximum number of queued events to retry")
 	maxAttempts := flags.Int("max-attempts", 5, "maximum attempts before an event is marked failed")
+	requeueFailed := flags.Bool("requeue-failed", false, "explicitly requeue terminal failures before retrying")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -196,14 +197,19 @@ func runCapture(ctx context.Context, args []string) error {
 		if health.LastFailureAt != nil { fmt.Printf("Last failure update: %s\n", health.LastFailureAt.Format(time.RFC3339)) }
 		return nil
 	}
+	requeued := int64(0)
+	if *requeueFailed {
+		requeued, err = db.RequeueFailedCaptureFailures(ctx)
+		if err != nil { return err }
+	}
 	keyring, err := security.LoadOrCreate(*keyPath, *keyID)
 	if err != nil { return fmt.Errorf("load capture retry encryption key: %w", err) }
 	recorder, err := capture.NewRecorder(db, keyring)
 	if err != nil { return err }
 	result, err := recorder.RetryPendingCaptureFailures(ctx, *limit, *maxAttempts)
 	if err != nil { return err }
-	fmt.Printf("Capture retry batch\nClaimed: %d\nSucceeded: %d\nRescheduled: %d\nFailed: %d\n",
-		result.Claimed,result.Succeeded,result.Rescheduled,result.Failed)
+	fmt.Printf("Capture retry batch\nRequeued terminal failures: %d\nClaimed: %d\nSucceeded: %d\nRescheduled: %d\nFailed: %d\n",
+		requeued,result.Claimed,result.Succeeded,result.Rescheduled,result.Failed)
 	return nil
 }
 
@@ -399,7 +405,7 @@ Usage:
   pico-personal security init-key [--path PATH] [--key-id ID]
   pico-personal hook [--db PATH] [--key-file PATH] [--key-id ID]
   pico-personal capture status [--db PATH]
-  pico-personal capture retry [--db PATH] [--key-file PATH] [--limit N] [--max-attempts N]
+  pico-personal capture retry [--db PATH] [--key-file PATH] [--limit N] [--max-attempts N] [--requeue-failed]
   pico-personal approvals serve [--db PATH] [--key-file PATH] [--key-id ID] [--bot-token TOKEN] [--owner-id ID]
   pico-personal api serve [--listen 127.0.0.1:8787] [--db PATH] [--key-file PATH] [--token-file PATH] [--allow-remote]
 
