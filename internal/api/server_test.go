@@ -132,6 +132,11 @@ func TestDocumentsTasksAndPolicyProtectedSecretRecords(t *testing.T) {
 	if getDocument.Code != http.StatusOK {
 		t.Fatalf("get document status = %d, body = %s", getDocument.Code, getDocument.Body.String())
 	}
+	updateDocument := apiRequest(handler, http.MethodPut, "/api/v1/documents/"+document.ID,
+		strings.NewReader("{\"title\":\"API architecture v2\",\"folder\":\"projects/api\",\"content\":\"Build authenticated endpoints with audit.\"}"), true)
+	if updateDocument.Code != http.StatusOK {
+		t.Fatalf("update document status = %d, body = %s", updateDocument.Code, updateDocument.Body.String())
+	}
 
 	createTask := apiRequest(handler, http.MethodPost, "/api/v1/tasks",
 		strings.NewReader(`{"title":"Review API tests","details":"Verify policy and auth","status":"open"}`), true)
@@ -144,6 +149,18 @@ func TestDocumentsTasksAndPolicyProtectedSecretRecords(t *testing.T) {
 	}
 	if task.ID == "" || task.Status != "open" {
 		t.Fatalf("unexpected created task: %+v", task)
+	}
+	updateTask := apiRequest(handler, http.MethodPut, "/api/v1/tasks/"+task.ID,
+		strings.NewReader("{\"title\":\"Review API tests complete\",\"details\":\"Validated policy and auth\",\"status\":\"completed\"}"), true)
+	if updateTask.Code != http.StatusOK {
+		t.Fatalf("update task status = %d, body = %s", updateTask.Code, updateTask.Body.String())
+	}
+	var updatedTask taskResponse
+	if err := json.Unmarshal(updateTask.Body.Bytes(), &updatedTask); err != nil {
+		t.Fatalf("decode updated task: %v", err)
+	}
+	if updatedTask.Status != "completed" || updatedTask.CompletedAt == nil {
+		t.Fatalf("updated task state is incomplete: %+v", updatedTask)
 	}
 	archiveTask := apiRequest(handler, http.MethodPost, "/api/v1/tasks/"+task.ID+"/archive", nil, true)
 	if archiveTask.Code != http.StatusNoContent {
@@ -203,6 +220,47 @@ func TestSensitiveContentCanBeReadLocallyButIsEncryptedAtRest(t *testing.T) {
 	read := apiRequest(handler, http.MethodGet, "/api/v1/documents/"+record.ID, nil, true)
 	if read.Code != http.StatusOK || !strings.Contains(read.Body.String(), "personal sensitive text") {
 		t.Fatalf("local sensitive read status = %d, body = %s", read.Code, read.Body.String())
+	}
+}
+
+func TestAttachmentInheritsSensitiveParentClassification(t *testing.T) {
+	service, _, _ := newAPITestServer(t)
+	handler := service.Handler()
+	doc := apiRequest(handler, http.MethodPost, "/api/v1/documents",
+		strings.NewReader("{\"title\":\"Private parent\",\"content\":\"private\",\"classification\":\"sensitive\"}"), true)
+	if doc.Code != http.StatusCreated {
+		t.Fatalf("create sensitive parent status = %d, body = %s", doc.Code, doc.Body.String())
+	}
+	var parent documentResponse
+	if err := json.Unmarshal(doc.Body.Bytes(), &parent); err != nil {
+		t.Fatalf("decode sensitive parent: %v", err)
+	}
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "private.txt")
+	if err != nil {
+		t.Fatalf("CreateFormFile() error = %v", err)
+	}
+	_, _ = part.Write([]byte("private attachment"))
+	_ = writer.WriteField("document_id", parent.ID)
+	_ = writer.WriteField("classification", "normal")
+	_ = writer.Close()
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/attachments", &body)
+	request.Header.Set("Authorization", "Bearer "+testAPIToken)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("upload attachment status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var attachment attachmentResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &attachment); err != nil {
+		t.Fatalf("decode attachment response: %v", err)
+	}
+	if attachment.Classification != "sensitive" {
+		t.Fatalf("attachment classification = %q, want sensitive", attachment.Classification)
 	}
 }
 
