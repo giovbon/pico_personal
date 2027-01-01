@@ -16,7 +16,7 @@ The web application is intended to become both the administration console and th
 
 ## Current implementation status
 
-The repository has a working Go/SQLite foundation, versioned migrations, FTS5 indexes, PicoClaw process-hook capture, memory lifecycle services, a local AES-256-GCM keyring, policy enforcement and a Telegram approval service. The Telegram approval flow has automated tests, but still requires a real bot configuration and end-to-end owner test.
+The repository has a working Go/SQLite foundation, versioned migrations, FTS5 indexes, PicoClaw process-hook capture with encrypted retries, memory lifecycle services, a local AES-256-GCM keyring, policy enforcement, a Telegram approval service and encrypted MCP credential references. The Telegram approval flow has automated tests, but still requires a real bot configuration and end-to-end owner test.
 
 The storage layer now also provides:
 - Markdown document create/read/update/list and soft-delete operations;
@@ -46,7 +46,7 @@ The authenticated local HTTP API now exposes documents, tasks, lexical search, d
 1. **Interaction history:** append-oriented record of messages, tool calls, tool results and relevant runtime events.
 2. **Consolidated memories:** facts, preferences, decisions, projects and instructions with provenance, confidence and validity periods.
 3. **Documents:** Markdown content managed by PicoPersonal, plus metadata and references to binary attachments.
-4. **Credentials:** secret material is not ordinary memory and must never be included in LLM context. Existing MCP tools should retain their own secret injection where possible.
+4. **Credentials:** secret material is not ordinary memory and must never be included in LLM context. MCP credentials are encrypted locally and injected only into the matching child process environment by `credentials exec-mcp`; they are not added to tool arguments or approval previews.
 
 ## Initial commands
 
@@ -61,6 +61,7 @@ go run ./cmd/pico-personal approvals serve
 go run ./cmd/pico-personal api serve
 go run ./cmd/pico-personal capture status
 go run ./cmd/pico-personal capture retry
+go run ./cmd/pico-personal credentials list
 ```
 
 The default database location is under the user's local application data directory. Set `PICO_PERSONAL_DB` to override it. The master key is stored outside SQLite under the user's configuration directory; set `PICO_PERSONAL_KEY_FILE` to override that path. Back up the key securely: encrypted records cannot be recovered without it. The key file and its parent directory must not be readable by group/others on Unix-like systems. Runtime settings and structured logging are centralized; see the [configuration guide](docs/architecture/configuration.md).
@@ -78,4 +79,5 @@ Document/task/attachment services are exposed through an authenticated local HTT
 - [Implementation roadmap](docs/roadmap.md)
 - [Configuration and structured logging](docs/architecture/configuration.md)
 - [Capture health and retries](docs/architecture/capture-operations.md)
+- [MCP credential references and injection](docs/architecture/credentials.md)
 - [Architecture decisions](docs/decisions/)
