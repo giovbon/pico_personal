@@ -68,9 +68,9 @@ func RedactSecrets(input string) (string, bool) {
 		}
 		redacted = true
 		value := "[REDACTED]"
-		if strings.HasPrefix(parts[3], "\"") {
+		if strings.HasPrefix(parts[5], "\"") {
 			value = "\"[REDACTED]\""
-		} else if strings.HasPrefix(parts[3], "'") {
+		} else if strings.HasPrefix(parts[5], "'") {
 			value = "'[REDACTED]'"
 		}
 		return parts[1] + parts[2] + parts[3] + parts[4] + value
