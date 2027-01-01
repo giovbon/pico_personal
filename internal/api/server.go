@@ -211,7 +211,7 @@ func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	records, err := s.db.ListDocuments(r.Context(), storage.DocumentFilter{
-		Folder:r.URL.Query().Get("folder"), Limit:limit, Offset:offset,
+		Folder:r.URL.Query().Get("folder"), ExcludeSecret:true, Limit:limit, Offset:offset,
 	}, s.keyring)
 	if err != nil {
 		writeStorageError(w, err)
@@ -367,7 +367,7 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	records, err := s.db.ListTasks(r.Context(), storage.TaskFilter{
-		Status:r.URL.Query().Get("status"), Limit:limit, Offset:offset,
+		Status:r.URL.Query().Get("status"), ExcludeSecret:true, Limit:limit, Offset:offset,
 	}, s.keyring)
 	if err != nil {
 		writeStorageError(w, err)
