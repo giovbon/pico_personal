@@ -23,7 +23,7 @@
 - [x] Implement attachment storage with random storage keys and SHA-256 verification.
 - [x] Implement task CRUD, status transitions and archival.
 - [x] Add privacy-aware FTS5 search for documents, tasks and normal attachment metadata.
-- [ ] Implement daily log workflows.
+- [x] Implement date-based Markdown daily logs with idempotent entry IDs.
 - [ ] Add compatibility mappings for the supplied tools.yaml.
 - [ ] Add import/export for Markdown and attachments.
 - [ ] Make SilverBullet integration optional.
