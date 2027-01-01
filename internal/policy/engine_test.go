@@ -222,7 +222,7 @@ func TestScopedGrantIsOperationBoundAndSingleUse(t *testing.T) {
 		Principal: "tool:gmail_send", Action: ActionToolWrite,
 		ResourceType: "tool", ResourceID: "gmail_send", Classification: "sensitive",
 		Destination: "gmail", Purpose: "send_message", Tool: "gmail_send",
-		OperationDigest: digest, ConversationID: "conv-1", TurnID: "turn-1",
+		OperationDigest: digest, TurnID: "turn-1",
 	}
 
 	before, err := engine.Evaluate(ctx, request)
@@ -292,7 +292,7 @@ func TestExpiredAndRevokedGrantsCannotAuthorize(t *testing.T) {
 		Principal: PrincipalAgent, Action: ActionExternalModelDisclosure,
 		ResourceType: "memory", ResourceID: "mem-1", Classification: "sensitive",
 		Destination: "provider-a", Purpose: "answer",
-		OperationDigest: digest, ConversationID: "conv-1", TurnID: "turn-1",
+		OperationDigest: digest, TurnID: "turn-1",
 	}
 	grantID, err := engine.IssueGrant(ctx, GrantRequest{
 		Principal: PrincipalAgent, IssuedBy: PrincipalAdmin,
@@ -301,7 +301,7 @@ func TestExpiredAndRevokedGrantsCannotAuthorize(t *testing.T) {
 			ResourceID: "mem-1", Classification: "sensitive",
 			Destination: "provider-a", Purpose: "answer",
 		},
-		OperationDigest: digest, ConversationID: "conv-1", TurnID: "turn-1",
+		OperationDigest: digest, TurnID: "turn-1",
 		TTL: time.Minute,
 	})
 	if err != nil {
