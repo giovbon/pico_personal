@@ -124,6 +124,7 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 	key, storedKeyID, err := readKeyFile(absolute)
 	if err == nil {
 		if storedKeyID != keyID {
+			wipe(key)
 			return nil, fmt.Errorf("master key file uses key ID %q, requested %q", storedKeyID, keyID)
 		}
 		ring, keyErr := NewKeyring(keyID, key)
@@ -147,6 +148,7 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 			return nil, readErr
 		}
 		if storedKeyID != keyID {
+			wipe(existing)
 			return nil, fmt.Errorf("master key file uses key ID %q, requested %q", storedKeyID, keyID)
 		}
 		ring, keyErr := NewKeyring(keyID, existing)
@@ -163,6 +165,7 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 		_ = os.Remove(absolute)
 		return nil, fmt.Errorf("write master key file: %w", err)
 	}
+	wipe(encoded)
 	if err := file.Sync(); err != nil {
 		_ = file.Close()
 		_ = os.Remove(absolute)
