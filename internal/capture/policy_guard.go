@@ -137,7 +137,7 @@ func classifyToolAction(tool string, arguments map[string]any) policy.Action {
 	switch name {
 	case "read_note", "find_file", "search_content", "read_newsletters",
 		"read_webpage", "weather", "youtube", "current_datetime",
-		"read_file", "get_file", "list_files", "search_files", "find_file":
+		"read_file", "get_file", "list_files", "search_files":
 		return policy.ActionToolExecute
 	case "gcal":
 		verb := readOnlyVerb(arguments)
