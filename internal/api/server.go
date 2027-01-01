@@ -99,6 +99,27 @@ type searchResponse struct {
 	Attachments []attachmentResponse `json:"attachments"`
 }
 
+type auditResponse struct {
+	ID string `json:"id"`
+	Principal string `json:"principal"`
+	Action string `json:"action"`
+	ResourceType string `json:"resource_type,omitempty"`
+	ResourceID string `json:"resource_id,omitempty"`
+	Decision string `json:"decision"`
+	Reason string `json:"reason,omitempty"`
+	Destination string `json:"destination,omitempty"`
+	OperationDigest string `json:"operation_digest,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	Details map[string]string `json:"details,omitempty"`
+}
+
+type auditPageResponse struct {
+	Entries []auditResponse `json:"entries"`
+	Total int `json:"total"`
+	Limit int `json:"limit"`
+	Offset int `json:"offset"`
+}
+
 func NewServer(db *storage.DB, keyring *security.Keyring, attachmentDirectory, token string) (*Server, error) {
 	if db == nil {
 		return nil, errors.New("API requires an open database")
@@ -133,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/tasks/{id}", s.updateTask)
 	mux.HandleFunc("POST /api/v1/tasks/{id}/archive", s.archiveTask)
 	mux.HandleFunc("GET /api/v1/search", s.search)
+	mux.HandleFunc("GET /api/v1/audit", s.listAuditEntries)
 	mux.HandleFunc("GET /api/v1/daily-logs/{date}", s.getDailyLog)
 	mux.HandleFunc("POST /api/v1/daily-logs/{date}/entries", s.appendDailyLogEntry)
 	mux.HandleFunc("POST /api/v1/attachments", s.uploadAttachment)
