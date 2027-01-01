@@ -277,12 +277,22 @@ func (r *Recorder) recordInteraction(
 	}
 
 	sanitized := security.SanitizeText(content)
+	metadataBytes, err := json.Marshal(metadata)
+	if err != nil {
+		return fmt.Errorf("encode interaction metadata: %w", err)
+	}
+	sanitizedMetadata, metadataRedacted := security.RedactSecrets(string(metadataBytes))
+	var safeMetadata map[string]any
+	if err := json.Unmarshal([]byte(sanitizedMetadata), &safeMetadata); err != nil {
+		safeMetadata = map[string]any{"metadata_redacted": true}
+	}
 	classification := "normal"
 	access := "allow"
-	if sanitized.Sensitive {
+	if sanitized.Sensitive || security.ContainsSensitiveIdentifier(sanitizedMetadata) {
 		classification = "sensitive"
 		access = "approval"
 	}
+	_ = metadataRedacted
 	eventID := event.ID
 	if eventID == "" {
 		eventID, err = r.keyring.Token("runtime-event", event.Kind+" "+event.Scope.TurnID+" "+event.Time.UTC().Format(time.RFC3339Nano))
@@ -301,7 +311,7 @@ func (r *Recorder) recordInteraction(
 		ID: eventID, ConversationID: conversationID, TurnID: event.Scope.TurnID,
 		Sequence: sequence, IdempotencyKey: event.ID,
 		EventType: eventType, Actor: actor, Content: sanitized.Text,
-		Metadata: metadata, Classification: classification, AgentAccess: access,
+		Metadata: safeMetadata, Classification: classification, AgentAccess: access,
 		CreatedAt: eventTime,
 	}, r.keyring)
 	if err != nil {
