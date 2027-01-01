@@ -296,7 +296,7 @@ func TestRecordRuntimeEventRejectsAccountOnlyIdentity(t *testing.T) {
 	event := RuntimeEvent{
 		ID: "account-only", Kind: "agent.turn.start", Time: time.Now().UTC(),
 		Scope: EventScope{Channel: "telegram", Account: "bot"},
-		Payload: json.RawMessage("{\\"UserMessage\\":\\"hello\\",\\"MediaCount\\":0}"),
+		Payload: json.RawMessage("{\"UserMessage\":\"hello\",\"MediaCount\":0}"),
 	}
 	if err := recorder.RecordRuntimeEvent(context.Background(), event); err == nil {
 		t.Fatal("capture accepted an account-only identity without a session key or chat ID")
