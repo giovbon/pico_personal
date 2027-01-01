@@ -156,6 +156,11 @@ func (e *Engine) Evaluate(ctx context.Context, request Request) (Decision, error
 		if err := decodeStrictJSON([]byte(rule.ConditionsJSON), &conditions); err != nil {
 			return Decision{}, fmt.Errorf("policy %q has invalid conditions: %w", rule.ID, err)
 		}
+		if !validMetadataToken(conditions.Destination, true) ||
+			!validMetadataToken(conditions.Purpose, true) ||
+			!validMetadataToken(conditions.Tool, true) {
+			return Decision{}, fmt.Errorf("policy %q contains non-opaque condition metadata", rule.ID)
+		}
 		if !conditionsMatch(conditions, request) {
 			continue
 		}
@@ -275,6 +280,9 @@ func (e *Engine) tryScopedGrant(ctx context.Context, request Request, at time.Ti
 		if err := decodeStrictJSON([]byte(grant.ScopeJSON), &scope); err != nil {
 			return Decision{}, fmt.Errorf("approval grant %q has invalid scope: %w", grant.ID, err)
 		}
+		if err := validateGrantScope(scope, grant.Principal); err != nil {
+			return Decision{}, fmt.Errorf("approval grant %q has invalid scope: %w", grant.ID, err)
+		}
 		if !grantScopeMatches(scope, request) {
 			continue
 		}
@@ -309,26 +317,8 @@ func (e *Engine) IssueGrant(ctx context.Context, input GrantRequest) (string, er
 	if _, err := hex.DecodeString(input.OperationDigest); err != nil || len(input.OperationDigest) != 64 {
 		return "", errors.New("operation digest must be a SHA-256 hex digest")
 	}
-	if !validActions[input.Scope.Action] || !validMetadataToken(input.Scope.ResourceType, false) {
-		return "", errors.New("grant scope must include a valid action and opaque resource type")
-	}
-	if input.Scope.ResourceID != "" && !validMetadataToken(input.Scope.ResourceID, false) {
-		return "", errors.New("grant resource ID must be an opaque identifier")
-	}
-	if input.Scope.Classification != "" && input.Scope.Classification != "normal" &&
-		input.Scope.Classification != "sensitive" && input.Scope.Classification != "secret" {
-		return "", errors.New("grant scope has an invalid data classification")
-	}
-	if !validMetadataToken(input.Scope.Destination, true) ||
-		!validMetadataToken(input.Scope.Purpose, true) ||
-		!validMetadataToken(input.Scope.Tool, true) {
-		return "", errors.New("grant scope metadata must use short opaque labels, not free text")
-	}
-	if input.Scope.Classification == "secret" && input.Principal == PrincipalAgent {
-		return "", errors.New("the agent can never receive a grant for secret data")
-	}
-	if input.Scope.Classification == "secret" && input.Scope.Action != ActionRevealSecret {
-		return "", errors.New("secret grants are only available for the audited reveal action")
+	if err := validateGrantScope(input.Scope, input.Principal); err != nil {
+		return "", err
 	}
 	if !validMetadataToken(input.ConversationID, true) || !validMetadataToken(input.TurnID, true) {
 		return "", errors.New("grant conversation and turn references must be opaque identifiers")
@@ -569,6 +559,29 @@ func firstDeny(candidates []ruleCandidate) ruleCandidate {
 		}
 	}
 	return candidates[0]
+}
+
+func validateGrantScope(scope GrantScope, principal string) error {
+	if !validActions[scope.Action] || !validMetadataToken(scope.ResourceType, false) {
+		return errors.New("grant scope must include a valid action and opaque resource type")
+	}
+	if !validMetadataToken(scope.ResourceID, true) ||
+		!validMetadataToken(scope.Destination, true) ||
+		!validMetadataToken(scope.Purpose, true) ||
+		!validMetadataToken(scope.Tool, true) {
+		return errors.New("grant scope metadata must use short opaque labels, not free text")
+	}
+	if scope.Classification != "" && scope.Classification != "normal" &&
+		scope.Classification != "sensitive" && scope.Classification != "secret" {
+		return errors.New("grant scope has an invalid data classification")
+	}
+	if scope.Classification == "secret" && principal == PrincipalAgent {
+		return errors.New("the agent can never receive a grant for secret data")
+	}
+	if scope.Classification == "secret" && scope.Action != ActionRevealSecret {
+		return errors.New("secret grants are only available for the audited reveal action")
+	}
+	return nil
 }
 
 func grantScopeMatches(scope GrantScope, request Request) bool {
