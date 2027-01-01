@@ -60,3 +60,51 @@ Descriptions are not enforcement. High-impact actions must pass through a backen
 ## Compatibility strategy
 
 Do not rewrite every tool as a native Go module. Initially support existing MCP servers and external tool commands through adapters. Gradually replace only those workflows whose current storage or security behavior conflicts with the new application.
+
+
+## Enabling the PicoClaw process hook
+
+PicoPersonal's `hook` command implements PicoClaw's JSON-RPC-over-stdio process-hook protocol. Add a process entry to the existing PicoClaw configuration; preserve any other hook registrations already present.
+
+Example configuration fragment:
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "processes": {
+      "pico-personal": {
+        "enabled": true,
+        "transport": "stdio",
+        "command": ["/absolute/path/to/pico-personal", "hook"],
+        "observe": [
+          "turn_start",
+          "turn_end",
+          "tool_exec_start",
+          "tool_exec_skipped"
+        ],
+        "intercept": ["after_tool"]
+      }
+    }
+  }
+}
+```
+
+The hook inherits the parent process environment. Set `PICO_PERSONAL_DB` and `PICO_PERSONAL_KEY_FILE` in the PicoClaw service environment, or pass `--db` and `--key-file` in the command array. Initialize and back up the master key before enabling capture:
+
+```sh
+pico-personal security init-key
+pico-personal db migrate
+```
+
+The observer records turn start/end and tool lifecycle events. LLM request/response iterations are intentionally ignored so they do not create duplicate conversation messages. Tool arguments and results are captured through `after_tool`; the hook returns `continue` from `before_tool` and does not modify arguments, results, or approval decisions.
+
+PicoClaw uses one tool-interception switch for both before/after callbacks. Therefore enabling `after_tool` also invokes `before_tool`; PicoPersonal explicitly returns `continue` there. The hook is a recorder, not a tool approver.
+
+### Capture scope and limitations
+
+- Chat/session identifiers are stored as keyed pseudonyms, not raw platform IDs.
+- Obvious credential patterns are redacted locally. E-mail addresses and valid Brazilian CPF values are classified as sensitive and encrypted. This is a conservative heuristic, not a complete personal-data detector; it must not be treated as a replacement for explicit classification or review.
+- Attachments are currently represented by the media count in the turn-start event. Their bytes and full attachment metadata are not imported by this hook.
+- Asynchronous tool acknowledgements are stored with status `running` and no finish timestamp. Correlating a later completion callback is not implemented yet.
+- Runtime observer writes are best-effort and errors are sent to the hook's stderr. Durable retry queues and an administration health view remain future work.
