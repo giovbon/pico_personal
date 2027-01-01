@@ -1,0 +1,509 @@
+package policy
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/giovbon/pico_personal/internal/storage"
+)
+
+type Action string
+type Effect string
+
+const (
+	ActionLocalRead               Action = "local_read"
+	ActionMemoryContext           Action = "memory_context"
+	ActionExternalModelDisclosure Action = "external_model_disclosure"
+	ActionToolExecute             Action = "tool_execute"
+	ActionToolWrite               Action = "tool_write"
+	ActionDestructiveAction       Action = "destructive_action"
+	ActionExport                  Action = "export"
+	ActionRevealSecret            Action = "reveal_secret"
+)
+
+const (
+	EffectAllow    Effect = "allow"
+	EffectDeny     Effect = "deny"
+	EffectApproval Effect = "approval"
+)
+
+const (
+	PrincipalAdmin  = "admin"
+	PrincipalAgent  = "agent"
+	PrincipalSystem = "system"
+)
+
+var validActions = map[Action]bool{
+	ActionLocalRead: true, ActionMemoryContext: true,
+	ActionExternalModelDisclosure: true, ActionToolExecute: true,
+	ActionToolWrite: true, ActionDestructiveAction: true,
+	ActionExport: true, ActionRevealSecret: true,
+}
+
+type Request struct {
+	Principal       string
+	Action          Action
+	ResourceType    string
+	ResourceID      string
+	Classification  string
+	Destination     string
+	Purpose         string
+	Tool            string
+	OperationDigest string
+	ConversationID  string
+	TurnID          string
+	At              time.Time
+}
+
+type Decision struct {
+	Effect           Effect
+	Allowed          bool
+	RequiresApproval bool
+	PolicyID         string
+	GrantID          string
+	Reason           string
+}
+
+type RuleConditions struct {
+	Destination string `json:"destination,omitempty"`
+	Purpose     string `json:"purpose,omitempty"`
+	Tool        string `json:"tool,omitempty"`
+}
+
+type GrantScope struct {
+	Action         Action `json:"action"`
+	ResourceType   string `json:"resource_type"`
+	ResourceID     string `json:"resource_id,omitempty"`
+	Classification string `json:"classification,omitempty"`
+	Destination    string `json:"destination,omitempty"`
+	Purpose        string `json:"purpose,omitempty"`
+	Tool           string `json:"tool,omitempty"`
+}
+
+type GrantRequest struct {
+	Principal       string
+	IssuedBy        string
+	Scope           GrantScope
+	OperationDigest string
+	ConversationID  string
+	TurnID          string
+	TTL             time.Duration
+}
+
+type Engine struct {
+	store *storage.DB
+	now   func() time.Time
+}
+
+func NewEngine(db *storage.DB) (*Engine, error) {
+	if db == nil {
+		return nil, errors.New("policy engine requires an open database")
+	}
+	return &Engine{store: db, now: time.Now}, nil
+}
+
+// ComputeOperationDigest returns a SHA-256 digest of canonical operation bytes.
+// Callers should serialize arguments deterministically before calculating it.
+func ComputeOperationDigest(canonicalOperation []byte) string {
+	sum := sha256.Sum256(canonicalOperation)
+	return hex.EncodeToString(sum[:])
+}
+
+// Evaluate enforces backend policy. Explicit denies always win. Otherwise the
+// most specific matching rule wins, then priority, then the more restrictive
+// effect. The decision is audited before it is returned to the caller.
+func (e *Engine) Evaluate(ctx context.Context, request Request) (Decision, error) {
+	if e == nil || e.store == nil {
+		return Decision{}, errors.New("policy engine is not initialized")
+	}
+	if err := validateRequest(request); err != nil {
+		return Decision{}, err
+	}
+	at := request.At
+	if at.IsZero() {
+		at = e.now().UTC()
+	} else {
+		at = at.UTC()
+	}
+
+	rules, err := e.store.ListApplicableAccessPolicies(
+		ctx, request.Principal, request.ResourceType, request.ResourceID,
+		request.Classification, string(request.Action), at,
+	)
+	if err != nil {
+		return Decision{}, err
+	}
+
+	type candidate struct {
+		rule        storage.AccessPolicyRecord
+		specificity int
+	}
+	matched := make([]candidate, 0, len(rules))
+	for _, rule := range rules {
+		var conditions RuleConditions
+		if err := json.Unmarshal([]byte(rule.ConditionsJSON), &conditions); err != nil {
+			return Decision{}, fmt.Errorf("policy %q has invalid conditions: %w", rule.ID, err)
+		}
+		if !conditionsMatch(conditions, request) {
+			continue
+		}
+		matched = append(matched, candidate{
+			rule:        rule,
+			specificity: ruleSpecificity(rule, conditions),
+		})
+	}
+	sort.SliceStable(matched, func(i, j int) bool {
+		left, right := matched[i], matched[j]
+		if left.specificity != right.specificity {
+			return left.specificity > right.specificity
+		}
+		if left.rule.Priority != right.rule.Priority {
+			return left.rule.Priority > right.rule.Priority
+		}
+		if effectRank(Effect(left.rule.Effect)) != effectRank(Effect(right.rule.Effect)) {
+			return effectRank(Effect(left.rule.Effect)) > effectRank(Effect(right.rule.Effect))
+		}
+		return left.rule.ID < right.rule.ID
+	})
+
+	decision := Decision{}
+	switch {
+	case request.Classification == "secret" && request.Principal == PrincipalAgent:
+		decision = Decision{Effect: EffectDeny, Reason: "secret data is never accessible to the agent"}
+	case hasExplicitDeny(matched):
+		denied := firstDeny(matched)
+		decision = Decision{
+			Effect: EffectDeny, PolicyID: denied.rule.ID,
+			Reason: "an explicit deny policy matched this request",
+		}
+	case len(matched) > 0:
+		selected := matched[0].rule
+		decision = Decision{Effect: Effect(selected.Effect), PolicyID: selected.ID}
+		switch decision.Effect {
+		case EffectAllow:
+			decision.Allowed = true
+			decision.Reason = "an explicit allow policy matched this request"
+		case EffectDeny:
+			decision.Reason = "an explicit deny policy matched this request"
+		case EffectApproval:
+			decision = e.tryScopedGrant(ctx, request, at, selected.ID)
+		default:
+			return Decision{}, fmt.Errorf("policy %q has invalid effect %q", selected.ID, selected.Effect)
+		}
+	default:
+		decision = e.defaultDecision(request)
+		if decision.Effect == EffectApproval {
+			decision = e.tryScopedGrant(ctx, request, at, "")
+		}
+	}
+
+	if err := e.auditDecision(ctx, request, decision, at); err != nil {
+		// Never allow an operation when its security decision could not be audited.
+		return Decision{}, fmt.Errorf("audit policy decision: %w", err)
+	}
+	return decision, nil
+}
+
+func (e *Engine) defaultDecision(request Request) Decision {
+	classification := request.Classification
+	action := request.Action
+
+	if classification == "secret" {
+		if request.Principal == PrincipalAdmin && action == ActionRevealSecret {
+			return Decision{Effect: EffectApproval, RequiresApproval: true, Reason: "revealing a secret requires a separate audited approval"}
+		}
+		return Decision{Effect: EffectDeny, Reason: "secret data is denied by default"}
+	}
+
+	if classification == "sensitive" {
+		switch action {
+		case ActionLocalRead:
+			if request.Principal == PrincipalAdmin || request.Principal == PrincipalSystem {
+				return Decision{Effect: EffectAllow, Allowed: true, Reason: "trusted local inspection of sensitive data is allowed"}
+			}
+		}
+		return Decision{Effect: EffectApproval, RequiresApproval: true, Reason: "sensitive data requires a scoped approval for this action"}
+	}
+
+	switch action {
+	case ActionLocalRead, ActionMemoryContext, ActionExternalModelDisclosure, ActionToolExecute:
+		return Decision{Effect: EffectAllow, Allowed: true, Reason: "normal data is allowed for this action"}
+	case ActionToolWrite, ActionDestructiveAction, ActionExport, ActionRevealSecret:
+		return Decision{Effect: EffectApproval, RequiresApproval: true, Reason: "this action requires explicit confirmation"}
+	default:
+		return Decision{Effect: EffectDeny, Reason: "no default policy allows this action"}
+	}
+}
+
+func (e *Engine) tryScopedGrant(ctx context.Context, request Request, at time.Time, policyID string) Decision {
+	base := Decision{
+		Effect: EffectApproval, RequiresApproval: true, PolicyID: policyID,
+		Reason: "a scoped owner approval is required",
+	}
+	if request.OperationDigest == "" {
+		return base
+	}
+	grants, err := e.store.ListApplicableApprovalGrants(
+		ctx, request.Principal, request.OperationDigest,
+		request.ConversationID, request.TurnID, at,
+	)
+	if err != nil {
+		return base
+	}
+	for _, grant := range grants {
+		var scope GrantScope
+		if err := json.Unmarshal([]byte(grant.ScopeJSON), &scope); err != nil {
+			continue
+		}
+		if !grantScopeMatches(scope, request) {
+			continue
+		}
+		consumed, err := e.store.ConsumeApprovalGrant(ctx, grant.ID, request.Principal, at)
+		if err != nil || !consumed {
+			continue
+		}
+		return Decision{
+			Effect: EffectAllow, Allowed: true, PolicyID: policyID,
+			GrantID: grant.ID, Reason: "a matching one-time approval grant was consumed",
+		}
+	}
+	return base
+}
+
+// IssueGrant creates a short-lived, one-operation grant. Standing permissions
+// belong in an explicit access policy, not in a temporary approval grant.
+func (e *Engine) IssueGrant(ctx context.Context, input GrantRequest) (string, error) {
+	if e == nil || e.store == nil {
+		return "", errors.New("policy engine is not initialized")
+	}
+	if input.IssuedBy != PrincipalAdmin {
+		return "", errors.New("only the authenticated owner may issue approval grants")
+	}
+	if input.Principal == "" || input.OperationDigest == "" {
+		return "", errors.New("grant principal and operation digest are required")
+	}
+	if _, err := hex.DecodeString(input.OperationDigest); err != nil || len(input.OperationDigest) != 64 {
+		return "", errors.New("operation digest must be a SHA-256 hex digest")
+	}
+	if !validActions[input.Scope.Action] || strings.TrimSpace(input.Scope.ResourceType) == "" {
+		return "", errors.New("grant scope must include a valid action and resource type")
+	}
+	if input.TTL <= 0 || input.TTL > 15*time.Minute {
+		return "", errors.New("one-operation approval grants must expire within 15 minutes")
+	}
+
+	now := e.now().UTC()
+	expires := now.Add(input.TTL)
+	scopeJSON, err := json.Marshal(input.Scope)
+	if err != nil {
+		return "", fmt.Errorf("encode approval scope: %w", err)
+	}
+	id, err := randomID("grant_")
+	if err != nil {
+		return "", err
+	}
+	if err := e.store.CreateApprovalGrant(ctx, storage.ApprovalGrantRecord{
+		ID: id, Principal: input.Principal, ScopeJSON: string(scopeJSON),
+		OperationDigest: input.OperationDigest, ConversationID: input.ConversationID,
+		TurnID: input.TurnID, IssuedBy: input.IssuedBy, IssuedAt: now, ExpiresAt: expires,
+	}); err != nil {
+		return "", err
+	}
+	if err := e.auditGrant(ctx, id, input, now); err != nil {
+		// Revoke rather than leave an active grant without an audit record.
+		_, _ = e.store.RevokeApprovalGrant(ctx, id, e.now().UTC())
+		return "", fmt.Errorf("audit approval grant: %w", err)
+	}
+	return id, nil
+}
+
+// RevokeGrant permits only the owner to revoke a still-unconsumed grant.
+func (e *Engine) RevokeGrant(ctx context.Context, principal, id string) (bool, error) {
+	if e == nil || e.store == nil {
+		return false, errors.New("policy engine is not initialized")
+	}
+	if principal != PrincipalAdmin {
+		return false, errors.New("only the authenticated owner may revoke approval grants")
+	}
+	now := e.now().UTC()
+	revoked, err := e.store.RevokeApprovalGrant(ctx, id, now)
+	if err != nil {
+		return false, err
+	}
+	if !revoked {
+		return false, nil
+	}
+	auditID, err := randomID("audit_")
+	if err != nil {
+		return false, err
+	}
+	if err := e.store.AppendAuditEntry(ctx, storage.AuditEntry{
+		ID: auditID, Principal: principal, Action: "approval_grant_revoke",
+		Decision: "success", Reason: "owner revoked an unused approval grant",
+		DetailsJSON: "{}",
+		CreatedAt: now,
+	}); err != nil {
+		return false, fmt.Errorf("audit grant revocation: %w", err)
+	}
+	return true, nil
+}
+
+func (e *Engine) auditDecision(ctx context.Context, request Request, decision Decision, at time.Time) error {
+	id, err := randomID("audit_")
+	if err != nil {
+		return err
+	}
+	details, err := json.Marshal(map[string]string{
+		"classification": request.Classification,
+		"purpose":        request.Purpose,
+		"tool":           request.Tool,
+		"policy_id":      decision.PolicyID,
+		"grant_id":       decision.GrantID,
+	})
+	if err != nil {
+		return err
+	}
+	return e.store.AppendAuditEntry(ctx, storage.AuditEntry{
+		ID: id, Principal: request.Principal, Action: string(request.Action),
+		ResourceType: request.ResourceType, ResourceID: request.ResourceID,
+		Decision: string(decision.Effect), Reason: decision.Reason,
+		Destination: request.Destination, OperationDigest: request.OperationDigest,
+		ConversationID: request.ConversationID, TurnID: request.TurnID,
+		DetailsJSON: string(details), CreatedAt: at,
+	})
+}
+
+func (e *Engine) auditGrant(ctx context.Context, id string, input GrantRequest, at time.Time) error {
+	auditID, err := randomID("audit_")
+	if err != nil {
+		return err
+	}
+	details, err := json.Marshal(map[string]string{
+		"grant_id": id,
+		"action":   string(input.Scope.Action),
+		"resource": input.Scope.ResourceType,
+	})
+	if err != nil {
+		return err
+	}
+	return e.store.AppendAuditEntry(ctx, storage.AuditEntry{
+		ID: auditID, Principal: input.IssuedBy, Action: "approval_grant_issue",
+		ResourceType: input.Scope.ResourceType, ResourceID: input.Scope.ResourceID,
+		Decision: "success", OperationDigest: input.OperationDigest,
+		ConversationID: input.ConversationID, TurnID: input.TurnID,
+		DetailsJSON: string(details), CreatedAt: at,
+	})
+}
+
+func validateRequest(request Request) error {
+	if strings.TrimSpace(request.Principal) == "" || strings.TrimSpace(request.ResourceType) == "" {
+		return errors.New("policy principal and resource type are required")
+	}
+	if !validActions[request.Action] {
+		return fmt.Errorf("unsupported policy action %q", request.Action)
+	}
+	switch request.Classification {
+	case "normal", "sensitive", "secret":
+	default:
+		return fmt.Errorf("invalid data classification %q", request.Classification)
+	}
+	return nil
+}
+
+func conditionsMatch(conditions RuleConditions, request Request) bool {
+	return (conditions.Destination == "" || conditions.Destination == request.Destination) &&
+		(conditions.Purpose == "" || conditions.Purpose == request.Purpose) &&
+		(conditions.Tool == "" || conditions.Tool == request.Tool)
+}
+
+func ruleSpecificity(rule storage.AccessPolicyRecord, conditions RuleConditions) int {
+	score := 0
+	if rule.Principal != "*" {
+		score += 16
+	}
+	if rule.ResourceType != "*" {
+		score += 8
+	}
+	if rule.ResourceID != "" {
+		score += 4
+	}
+	if rule.Classification != "" {
+		score += 2
+	}
+	if conditions.Destination != "" {
+		score++
+	}
+	if conditions.Purpose != "" {
+		score++
+	}
+	if conditions.Tool != "" {
+		score++
+	}
+	return score
+}
+
+func effectRank(effect Effect) int {
+	switch effect {
+	case EffectDeny:
+		return 3
+	case EffectApproval:
+		return 2
+	case EffectAllow:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func hasExplicitDeny(candidates []struct {
+	rule        storage.AccessPolicyRecord
+	specificity int
+}) bool {
+	for _, item := range candidates {
+		if item.rule.Effect == string(EffectDeny) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstDeny(candidates []struct {
+	rule        storage.AccessPolicyRecord
+	specificity int
+}) struct {
+	rule        storage.AccessPolicyRecord
+	specificity int
+} {
+	for _, item := range candidates {
+		if item.rule.Effect == string(EffectDeny) {
+			return item
+		}
+	}
+	return candidates[0]
+}
+
+func grantScopeMatches(scope GrantScope, request Request) bool {
+	return scope.Action == request.Action &&
+		scope.ResourceType == request.ResourceType &&
+		(scope.ResourceID == "" || scope.ResourceID == request.ResourceID) &&
+		(scope.Classification == "" || scope.Classification == request.Classification) &&
+		(scope.Destination == "" || scope.Destination == request.Destination) &&
+		(scope.Purpose == "" || scope.Purpose == request.Purpose) &&
+		(scope.Tool == "" || scope.Tool == request.Tool)
+}
+
+func randomID(prefix string) (string, error) {
+	var bytes [16]byte
+	if _, err := rand.Read(bytes[:]); err != nil {
+		return "", fmt.Errorf("generate policy identifier: %w", err)
+	}
+	return prefix + hex.EncodeToString(bytes[:]), nil
+}
