@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-
-	"github.com/giobon/pico_personal/internal/policy"
 	"log"
+
+	"github.com/giovbon/pico_personal/internal/policy"
 )
 
 const jsonRPCVersion = "2.0"
