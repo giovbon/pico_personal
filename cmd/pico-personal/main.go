@@ -409,6 +409,7 @@ func runCredentialExecMCP(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	defer clearProcessEnvironmentReferences(childEnv)
 	logger := slog.Default().With("component", "credential_mcp", "provider", *provider)
 	logger.Info("starting MCP child process with isolated credential environment",
 		"credential_count", len(credentials),
@@ -542,6 +543,14 @@ func wipeSecret(value []byte) {
 func wipeCredentialMap(values map[string][]byte) {
 	for _, value := range values {
 		wipeSecret(value)
+	}
+}
+
+// clearProcessEnvironmentReferences drops Go string references after exec.Run.
+// It is best-effort lifetime reduction, not a guarantee of physical memory erasure.
+func clearProcessEnvironmentReferences(environment []string) {
+	for i := range environment {
+		environment[i] = ""
 	}
 }
 
