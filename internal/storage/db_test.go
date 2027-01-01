@@ -32,10 +32,10 @@ func TestMigrateIsIdempotent(t *testing.T) {
 		t.Fatal("Status().Initialized = false, want true")
 	}
 	if status.CurrentVersion != 4 {
-		t.Fatalf("CurrentVersion = %d, want 3", status.CurrentVersion)
+		t.Fatalf("CurrentVersion = %d, want 4", status.CurrentVersion)
 	}
 	if status.AppliedMigrations != 4 {
-		t.Fatalf("AppliedMigrations = %d, want 3", status.AppliedMigrations)
+		t.Fatalf("AppliedMigrations = %d, want 4", status.AppliedMigrations)
 	}
 }
 
