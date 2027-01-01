@@ -10,6 +10,7 @@ import (
 
 	"github.com/giovbon/pico_personal/internal/approval"
 	"github.com/giovbon/pico_personal/internal/policy"
+	"github.com/giovbon/pico_personal/internal/storage"
 )
 
 func TestTelegramApprovalCreatesEncryptedRequestAndConsumesExactGrant(t *testing.T) {
@@ -260,5 +261,85 @@ func TestAuthorizeToolAllowsReadButDeniesWriteWithoutApprovalManager(t *testing.
 	}
 	if allowed {
 		t.Fatal("write was allowed without a Telegram approval manager or matching grant")
+	}
+}
+
+
+func TestTelegramApprovalRejectsForgedProofAndChangedDigest(t *testing.T) {
+	recorder, db, _, _ := newTestRecorder(t)
+	engine, err := policy.NewEngine(db)
+	if err != nil {
+		t.Fatalf("policy.NewEngine() error = %v", err)
+	}
+	manager, err := approval.NewManager(db, recorder.keyring, engine, 3*time.Second)
+	if err != nil {
+		t.Fatalf("approval.NewManager() error = %v", err)
+	}
+	request, operation, err := recorder.buildToolPolicyRequest(
+		context.Background(),
+		policyTestPayload("save_note", map[string]any{"content": "forged approval should not execute"}),
+	)
+	if err != nil {
+		t.Fatalf("buildToolPolicyRequest() error = %v", err)
+	}
+	type authorization struct {
+		allowed bool
+		err error
+	}
+	resultCh := make(chan authorization, 1)
+	go func() {
+		allowed, _, callErr := manager.Authorize(context.Background(), request, operation)
+		resultCh <- authorization{allowed: allowed, err: callErr}
+	}()
+
+	var pending storage.ApprovalRequestRecord
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		items, listErr := db.ListApprovalRequestsForNotification(context.Background(), time.Now(), 0, 10)
+		if listErr != nil {
+			t.Fatalf("list approval requests: %v", listErr)
+		}
+		if len(items) > 0 {
+			pending = items[0]
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if pending.ID == "" {
+		t.Fatal("manager did not create an approval request")
+	}
+
+	now := time.Now().UTC()
+	changedDigestAccepted, err := db.DecideApprovalRequest(
+		context.Background(), pending.ID, "approved", "telegram_owner", "audit_wrong_digest",
+		"forged-proof", strings.Repeat("0", 64), now,
+	)
+	if err != nil {
+		t.Fatalf("decision with changed digest returned error: %v", err)
+	}
+	if changedDigestAccepted {
+		t.Fatal("decision with a different operation digest was accepted")
+	}
+	forgedAccepted, err := db.DecideApprovalRequest(
+		context.Background(), pending.ID, "approved", "telegram_owner", "audit_forged_proof",
+		"forged-proof", request.OperationDigest, now,
+	)
+	if err != nil {
+		t.Fatalf("decision with forged proof returned error: %v", err)
+	}
+	if !forgedAccepted {
+		t.Fatal("test setup did not create an approved row with a forged proof")
+	}
+
+	select {
+	case got := <-resultCh:
+		if got.allowed {
+			t.Fatal("manager accepted a forged Telegram decision proof")
+		}
+		if got.err == nil {
+			t.Fatal("manager did not report the invalid approval proof")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("manager did not process the forged decision")
 	}
 }
