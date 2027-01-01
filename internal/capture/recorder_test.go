@@ -545,6 +545,8 @@ func TestEvaluateAfterToolControlsSensitiveModelDisclosure(t *testing.T) {
 
 	tests := []struct {
 		name       string
+		tool       string
+		arguments  map[string]any
 		result     *hookToolResult
 		wantAction string
 	}{
@@ -568,10 +570,30 @@ func TestEvaluateAfterToolControlsSensitiveModelDisclosure(t *testing.T) {
 			result: &hookToolResult{ForLLM: "Image generated", Media: []string{"media://private-image"}},
 			wantAction: "modify",
 		},
+		{
+			name: "calendar output requires approval by tool category",
+			tool: "gcal",
+			arguments: map[string]any{"action": "search_events"},
+			result: &hookToolResult{ForLLM: "Found two upcoming events"},
+			wantAction: "modify",
+		},
+		{
+			name: "newsletter output requires approval by tool category",
+			tool: "read_newsletters",
+			arguments: map[string]any{"query": "unread"},
+			result: &hookToolResult{ForLLM: "Found three newsletters"},
+			wantAction: "modify",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			payload := base
+			if test.tool != "" {
+				payload.Tool = test.tool
+			}
+			if test.arguments != nil {
+				payload.Arguments = test.arguments
+			}
 			payload.Result = test.result
 			decision, err := recorder.EvaluateAfterTool(context.Background(), engine, payload)
 			if err != nil {
