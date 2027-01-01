@@ -84,8 +84,16 @@ func TestTelegramApprovalCreatesEncryptedRequestAndConsumesExactGrant(t *testing
 		t.Fatalf("stored digest = %q, want %q", digest, request.OperationDigest)
 	}
 
+	approvedAt := time.Now().UTC()
+	approvedProof, err := recorder.keyring.Token(
+		"approval-decision:"+pendingID,
+		"approved|telegram_owner|"+approvedAt.Format("2006-01-02T15:04:05.000000000Z07:00"),
+	)
+	if err != nil {
+		t.Fatalf("create approval proof: %v", err)
+	}
 	decided, err := db.DecideApprovalRequest(
-		context.Background(), pendingID, "approved", "telegram_owner", "audit_test_approved", time.Now().UTC(),
+		context.Background(), pendingID, "approved", "telegram_owner", "audit_test_approved", approvedProof, approvedAt,
 	)
 	if err != nil {
 		t.Fatalf("DecideApprovalRequest() error = %v", err)
@@ -93,8 +101,16 @@ func TestTelegramApprovalCreatesEncryptedRequestAndConsumesExactGrant(t *testing
 	if !decided {
 		t.Fatal("owner approval did not change the pending request")
 	}
+	replayedAt := time.Now().UTC()
+	replayedProof, err := recorder.keyring.Token(
+		"approval-decision:"+pendingID,
+		"rejected|telegram_owner|"+replayedAt.Format("2006-01-02T15:04:05.000000000Z07:00"),
+	)
+	if err != nil {
+		t.Fatalf("create replay proof: %v", err)
+	}
 	decidedAgain, err := db.DecideApprovalRequest(
-		context.Background(), pendingID, "rejected", "telegram_owner", "audit_test_replay", time.Now().UTC(),
+		context.Background(), pendingID, "rejected", "telegram_owner", "audit_test_replay", replayedProof, replayedAt,
 	)
 	if err != nil {
 		t.Fatalf("replayed DecideApprovalRequest() error = %v", err)
@@ -166,7 +182,15 @@ func TestTelegramApprovalRejectionAndExpiryFailClosed(t *testing.T) {
 		if id == "" {
 			t.Fatal("approval request was not created")
 		}
-		if _, err := db.DecideApprovalRequest(context.Background(), id, "rejected", "telegram_owner", "audit_test_reject", time.Now().UTC()); err != nil {
+		rejectedAt := time.Now().UTC()
+		rejectedProof, err := recorder.keyring.Token(
+			"approval-decision:"+id,
+			"rejected|telegram_owner|"+rejectedAt.Format("2006-01-02T15:04:05.000000000Z07:00"),
+		)
+		if err != nil {
+			t.Fatalf("create rejection proof: %v", err)
+		}
+		if _, err := db.DecideApprovalRequest(context.Background(), id, "rejected", "telegram_owner", "audit_test_reject", rejectedProof, rejectedAt); err != nil {
 			t.Fatalf("reject approval request: %v", err)
 		}
 		select {
