@@ -131,6 +131,7 @@ func (e *Engine) Evaluate(ctx context.Context, request Request) (Decision, error
 	if e == nil || e.store == nil {
 		return Decision{}, errors.New("policy engine is not initialized")
 	}
+	request.OperationDigest = strings.ToLower(strings.TrimSpace(request.OperationDigest))
 	if err := validateRequest(request); err != nil {
 		return Decision{}, err
 	}
@@ -307,8 +308,29 @@ func (e *Engine) IssueGrant(ctx context.Context, input GrantRequest) (string, er
 	if _, err := hex.DecodeString(input.OperationDigest); err != nil || len(input.OperationDigest) != 64 {
 		return "", errors.New("operation digest must be a SHA-256 hex digest")
 	}
-	if !validActions[input.Scope.Action] || strings.TrimSpace(input.Scope.ResourceType) == "" {
-		return "", errors.New("grant scope must include a valid action and resource type")
+	if !validActions[input.Scope.Action] || !validMetadataToken(input.Scope.ResourceType, false) {
+		return "", errors.New("grant scope must include a valid action and opaque resource type")
+	}
+	if input.Scope.ResourceID != "" && !validMetadataToken(input.Scope.ResourceID, false) {
+		return "", errors.New("grant resource ID must be an opaque identifier")
+	}
+	if input.Scope.Classification != "" && input.Scope.Classification != "normal" &&
+		input.Scope.Classification != "sensitive" && input.Scope.Classification != "secret" {
+		return "", errors.New("grant scope has an invalid data classification")
+	}
+	if !validMetadataToken(input.Scope.Destination, true) ||
+		!validMetadataToken(input.Scope.Purpose, false) ||
+		!validMetadataToken(input.Scope.Tool, true) {
+		return "", errors.New("grant scope metadata must use short opaque labels, not free text")
+	}
+	if input.Scope.Classification == "secret" && input.Principal == PrincipalAgent {
+		return "", errors.New("the agent can never receive a grant for secret data")
+	}
+	if input.Scope.Classification == "secret" && input.Scope.Action != ActionRevealSecret {
+		return "", errors.New("secret grants are only available for the audited reveal action")
+	}
+	if !validMetadataToken(input.ConversationID, false) || !validMetadataToken(input.TurnID, false) {
+		return "", errors.New("grant conversation and turn references must be opaque identifiers")
 	}
 	if input.TTL <= 0 || input.TTL > 15*time.Minute {
 		return "", errors.New("one-operation approval grants must expire within 15 minutes")
@@ -425,8 +447,26 @@ func (e *Engine) auditGrant(ctx context.Context, id string, input GrantRequest, 
 }
 
 func validateRequest(request Request) error {
-	if strings.TrimSpace(request.Principal) == "" || strings.TrimSpace(request.ResourceType) == "" {
-		return errors.New("policy principal and resource type are required")
+	if !validPrincipal(request.Principal) || !validMetadataToken(request.ResourceType, false) {
+		return errors.New("policy principal and resource type must be valid opaque identifiers")
+	}
+	for name, value := range map[string]string{
+		"resource ID": request.ResourceID,
+		"destination": request.Destination,
+		"purpose": request.Purpose,
+		"tool": request.Tool,
+		"conversation ID": request.ConversationID,
+		"turn ID": request.TurnID,
+	} {
+		if !validMetadataToken(value, true) {
+			return fmt.Errorf("policy %s must be a short opaque identifier, not free text", name)
+		}
+	}
+	if request.OperationDigest != "" {
+		digest, err := hex.DecodeString(request.OperationDigest)
+		if err != nil || len(digest) != sha256.Size {
+			return errors.New("operation digest must be a SHA-256 hex digest")
+		}
 	}
 	if !validActions[request.Action] {
 		return fmt.Errorf("unsupported policy action %q", request.Action)
@@ -437,6 +477,34 @@ func validateRequest(request Request) error {
 		return fmt.Errorf("invalid data classification %q", request.Classification)
 	}
 	return nil
+}
+
+func validPrincipal(principal string) bool {
+	switch principal {
+	case PrincipalAdmin, PrincipalAgent, PrincipalSystem:
+		return true
+	}
+	if strings.HasPrefix(principal, "tool:") {
+		return validMetadataToken(strings.TrimPrefix(principal, "tool:"), false)
+	}
+	return false
+}
+
+func validMetadataToken(value string, allowEmpty bool) bool {
+	if value == "" {
+		return allowEmpty
+	}
+	if len(value) > 128 {
+		return false
+	}
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || strings.ContainsRune("_-.:/", r) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func conditionsMatch(conditions RuleConditions, request Request) bool {
