@@ -42,7 +42,7 @@
 - [ ] Extend authenticated-encryption persistence services to documents, tasks and attachment metadata.
 - [x] Implement Policy Engine and one-operation expiring approval grants.
 - [x] Enforce policy before PicoClaw tool execution and filter sensitive tool outputs before model disclosure.
-- [ ] Add Telegram approval flow with operation digest and expiry.
+- [x] Add Telegram approval flow with encrypted operation preview, owner authentication, decision proof, operation digest, expiry and one-use grant consumption.
 - [ ] Add credential reference/injection boundary.
 - [ ] Add audit views and redaction tests.
 
