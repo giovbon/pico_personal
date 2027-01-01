@@ -57,6 +57,10 @@ Descriptions are not enforcement. High-impact actions must pass through a backen
 - Secrets are injected into tools without entering LLM-visible arguments or general logs. For stdio MCP servers, use the encrypted `pico-personal credentials exec-mcp` wrapper described in [MCP credential references](credentials.md); do not inject secrets in `before_tool` because that stage runs before owner approval.
 - Tool execution records include approval state and an external reference when available.
 
+### MCP credential references
+
+Do not put credential values in tool arguments, prompt context or approval previews. Register each secret under the MCP server alias and the exact environment variable expected by that server, then start the server through pico-personal credentials exec-mcp. The wrapper decrypts only that provider's values and passes them to the child process environment. See the MCP credential references guide for setup, rotation, removal and environment isolation rules.
+
 ## Compatibility strategy
 
 Do not rewrite every tool as a native Go module. Initially support existing MCP servers and external tool commands through adapters. Gradually replace only those workflows whose current storage or security behavior conflicts with the new application.
