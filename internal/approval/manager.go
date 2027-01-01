@@ -257,6 +257,9 @@ func normalizeOwnerID(value string) (string, error) {
 			return "", errors.New("Telegram owner ID must be numeric")
 		}
 	}
+	if strings.Trim(value, "0") == "" {
+		return "", errors.New("Telegram owner ID must be positive")
+	}
 	return value, nil
 }
 
