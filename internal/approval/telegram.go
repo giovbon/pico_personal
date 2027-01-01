@@ -186,28 +186,26 @@ func (b *TelegramBot) buildApprovalMessage(request storage.ApprovalRequestRecord
 		argumentsText = sanitized
 	}
 	if len(argumentsText) > 2600 {
-		argumentsText = truncateUTF8(argumentsText, 2600) + "
-… [conteúdo truncado]"
+		argumentsText = truncateUTF8(argumentsText, 2600) + "\n… [conteúdo truncado]"
 	}
 
 	classification := "normal"
 	if request.Classification == "sensitive" {
 		classification = "sensível"
 	}
-	return fmt.Sprintf(
-		"Solicitação de aprovação do PicoPersonal
-
-Ferramenta: %s
-Ação: %s
-Classificação: %s
-
-Argumentos exatos da operação:
-%s
-
-A autorização vale apenas para esta operação e expira às %s UTC.",
-		request.Tool, request.Action, classification, argumentsText,
-		request.ExpiresAt.UTC().Format("15:04:05"),
-	), nil
+	message := strings.Join([]string{
+		"Solicitação de aprovação do PicoPersonal",
+		"",
+		fmt.Sprintf("Ferramenta: %s", request.Tool),
+		fmt.Sprintf("Ação: %s", request.Action),
+		fmt.Sprintf("Classificação: %s", classification),
+		"",
+		"Argumentos exatos da operação:",
+		argumentsText,
+		"",
+		fmt.Sprintf("A autorização vale apenas para esta operação e expira às %s UTC.", request.ExpiresAt.UTC().Format("15:04:05")),
+	}, "\n")
+	return message, nil
 }
 
 func (b *TelegramBot) handleUpdate(ctx context.Context, update telegramUpdate, diagnostics *log.Logger) {
@@ -240,15 +238,11 @@ func (b *TelegramBot) handleUpdate(ctx context.Context, update telegramUpdate, d
 
 	status := "rejected"
 	answer := "Solicitação rejeitada."
-	statusLine := "
-
-✕ Rejeitada pelo proprietário."
+	statusLine := "\n\n✕ Rejeitada pelo proprietário."
 	if action == "approve" {
 		status = "approved"
 		answer = "Solicitação aprovada."
-		statusLine = "
-
-✓ Aprovada pelo proprietário."
+		statusLine = "\n\n✓ Aprovada pelo proprietário."
 	}
 	auditID, err := randomID("audit_")
 	if err != nil {
@@ -263,9 +257,7 @@ func (b *TelegramBot) handleUpdate(ctx context.Context, update telegramUpdate, d
 	}
 	if !decided {
 		answer = "Solicitação expirada ou já processada."
-		statusLine = "
-
-⌛ Solicitação expirada ou já processada."
+		statusLine = "\n\n⌛ Solicitação expirada ou já processada."
 	}
 	b.answerCallback(ctx, callback.ID, answer, false)
 	if callback.Message != nil {
