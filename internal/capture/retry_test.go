@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/giovbon/pico_personal/internal/security"
 	"github.com/giovbon/pico_personal/internal/storage"
 )
 
 func TestRuntimeEventPersistenceFailureIsEncryptedAndReplayed(t *testing.T) {
-	recorder, _, _, path := newTestRecorder(t)
+	recorder, _, keyring, path := newTestRecorder(t)
 	rawDB := openReadDB(t,path)
 	ctx:=context.Background()
 	if _,err:=rawDB.ExecContext(ctx,
@@ -64,11 +65,26 @@ func TestRuntimeEventPersistenceFailureIsEncryptedAndReplayed(t *testing.T) {
 	}
 	if count!=1{t.Fatalf("persisted user event count = %d, want 1",count)}
 	var content sql.NullString
-	if err:=rawDB.QueryRowContext(ctx,"SELECT content FROM interaction_events WHERE event_type='user_message'").Scan(&content);err!=nil{
+	var sealed []byte
+	var keyID string
+	if err:=rawDB.QueryRowContext(ctx,
+		"SELECT content,sealed_payload,encryption_key_id FROM interaction_events WHERE event_type='user_message'").
+		Scan(&content,&sealed,&keyID);err!=nil{
 		t.Fatalf("read replayed event: %v",err)
 	}
-	if !content.Valid || !strings.Contains(content.String,"Private retry phrase"){
-		t.Fatalf("replayed event content missing: %+v",content)
+	if content.Valid || len(sealed)==0 || keyID!=keyring.KeyID(){
+		t.Fatalf("sensitive replay was not encrypted: content_valid=%v sealed=%d key=%q",content.Valid,len(sealed),keyID)
+	}
+	aad,err:=security.AssociatedData("interaction_events","evt_retry-runtime-001")
+	if err!=nil{t.Fatalf("AssociatedData() error = %v",err)}
+	plaintext,err:=keyring.Decrypt(keyID,sealed,aad)
+	if err!=nil{t.Fatalf("Decrypt() replayed event error = %v",err)}
+	var replayed struct{ Content string `json:"content"` }
+	if err:=json.Unmarshal(plaintext,&replayed);err!=nil{
+		t.Fatalf("decode replayed sensitive event: %v",err)
+	}
+	if !strings.Contains(replayed.Content,"Private retry phrase"){
+		t.Fatalf("replayed event content missing: %q",replayed.Content)
 	}
 	if err:=rawDB.QueryRowContext(ctx,"SELECT status FROM capture_failures WHERE event_kind='runtime_event'").Scan(&status);err!=nil{
 		t.Fatalf("read final retry status: %v",err)
