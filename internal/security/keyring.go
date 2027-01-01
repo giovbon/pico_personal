@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -137,6 +138,7 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 
 	key = make([]byte, 32)
 	if _, err := io.ReadFull(rand.Reader, key); err != nil {
+		wipe(key)
 		return nil, fmt.Errorf("generate master key: %w", err)
 	}
 
@@ -177,10 +179,12 @@ func LoadOrCreate(path, keyID string) (*Keyring, error) {
 	if err := file.Sync(); err != nil {
 		_ = file.Close()
 		_ = os.Remove(absolute)
+		wipe(key)
 		return nil, fmt.Errorf("sync master key file: %w", err)
 	}
 	if err := file.Close(); err != nil {
 		_ = os.Remove(absolute)
+		wipe(key)
 		return nil, fmt.Errorf("close master key file: %w", err)
 	}
 
@@ -228,24 +232,31 @@ func readKeyFile(path string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("read master key file: %w", err)
 	}
+	defer wipe(raw)
 	if len(raw) > 256 {
 		return nil, "", errors.New("master key file is unexpectedly large")
 	}
 
-	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 3 || lines[0] != keyFileHeader || strings.TrimSpace(lines[1]) == "" {
+	lines := bytes.Split(bytes.TrimSpace(raw), []byte{'\n'})
+	if len(lines) != 3 || !bytes.Equal(lines[0], []byte(keyFileHeader)) || len(bytes.TrimSpace(lines[1])) == 0 {
 		return nil, "", errors.New("invalid master key file format")
 	}
-	storedKeyID := strings.TrimSpace(lines[1])
-	if strings.ContainsAny(storedKeyID, "\r\n") {
+	keyIDBytes := bytes.TrimSpace(lines[1])
+	if bytes.IndexAny(keyIDBytes, "\r\n") >= 0 {
 		return nil, "", errors.New("invalid key ID in master key file")
 	}
-	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(lines[2]))
+	keyID := string(keyIDBytes)
+
+	encodedKey := bytes.TrimSpace(lines[2])
+	key := make([]byte, base64.StdEncoding.DecodedLen(len(encodedKey)))
+	n, err := base64.StdEncoding.Decode(key, encodedKey)
 	if err != nil {
+		wipe(key)
 		return nil, "", fmt.Errorf("decode master key file: %w", err)
 	}
-	if len(key) != 32 {
-		return nil, "", fmt.Errorf("master key file must contain a 32-byte key, got %d bytes", len(key))
+	if n != 32 {
+		wipe(key)
+		return nil, "", fmt.Errorf("master key file must contain a 32-byte key, got %d bytes", n)
 	}
-	return key, storedKeyID, nil
+	return key[:n], keyID, nil
 }
