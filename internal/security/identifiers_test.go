@@ -1,3 +1,10 @@
+package security
+
+import (
+	"bytes"
+	"testing"
+)
+
 
 func TestTokenIsStableAndDomainSeparated(t *testing.T) {
 	ring, err := NewKeyring("local-v1", bytes.Repeat([]byte{0x5a}, 32))
