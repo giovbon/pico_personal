@@ -302,9 +302,10 @@ func (e *Engine) IssueGrant(ctx context.Context, input GrantRequest) (string, er
 	if input.IssuedBy != PrincipalAdmin {
 		return "", errors.New("only the authenticated owner may issue approval grants")
 	}
-	if input.Principal == "" || input.OperationDigest == "" {
+	if !validPrincipal(input.Principal) || input.OperationDigest == "" {
 		return "", errors.New("grant principal and operation digest are required")
 	}
+	input.OperationDigest = strings.ToLower(strings.TrimSpace(input.OperationDigest))
 	if _, err := hex.DecodeString(input.OperationDigest); err != nil || len(input.OperationDigest) != 64 {
 		return "", errors.New("operation digest must be a SHA-256 hex digest")
 	}
@@ -319,7 +320,7 @@ func (e *Engine) IssueGrant(ctx context.Context, input GrantRequest) (string, er
 		return "", errors.New("grant scope has an invalid data classification")
 	}
 	if !validMetadataToken(input.Scope.Destination, true) ||
-		!validMetadataToken(input.Scope.Purpose, false) ||
+		!validMetadataToken(input.Scope.Purpose, true) ||
 		!validMetadataToken(input.Scope.Tool, true) {
 		return "", errors.New("grant scope metadata must use short opaque labels, not free text")
 	}
@@ -329,7 +330,7 @@ func (e *Engine) IssueGrant(ctx context.Context, input GrantRequest) (string, er
 	if input.Scope.Classification == "secret" && input.Scope.Action != ActionRevealSecret {
 		return "", errors.New("secret grants are only available for the audited reveal action")
 	}
-	if !validMetadataToken(input.ConversationID, false) || !validMetadataToken(input.TurnID, false) {
+	if !validMetadataToken(input.ConversationID, true) || !validMetadataToken(input.TurnID, true) {
 		return "", errors.New("grant conversation and turn references must be opaque identifiers")
 	}
 	if input.TTL <= 0 || input.TTL > 15*time.Minute {
