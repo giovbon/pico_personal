@@ -207,7 +207,7 @@ func TestRecordAfterToolEncryptsSensitiveArgumentsAndResultIdempotently(t *testi
 	}
 
 	if err := db.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM tool_runs_fts WHERE tool_runs_fts MATCH 'pessoa@example.com'",
+		"SELECT COUNT(*) FROM tool_runs_fts WHERE tool_runs_fts MATCH 'pessoa'",
 	).Scan(&count); err != nil {
 		t.Fatalf("query sensitive tool FTS: %v", err)
 	}
