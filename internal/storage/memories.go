@@ -357,6 +357,13 @@ func (db *DB) ListPendingMemories(ctx context.Context, keyring *security.Keyring
 // a future-effective replacement does not create a gap. Sensitive data is never
 // searched by plaintext FTS.
 func (db *DB) SearchMemories(ctx context.Context, query string, limit int) ([]MemoryRecord, error) {
+	return db.SearchMemoriesAt(ctx, query, time.Now().UTC(), limit)
+}
+
+// SearchMemoriesAt retrieves memories valid at the supplied instant. This is
+// useful for historical questions: a superseded memory remains eligible before
+// its valid_until, while its replacement becomes eligible at valid_from.
+func (db *DB) SearchMemoriesAt(ctx context.Context, query string, asOf time.Time, limit int) ([]MemoryRecord, error) {
 	if db == nil || db.sql == nil {
 		return nil, errors.New("database is not open")
 	}
@@ -364,11 +371,14 @@ func (db *DB) SearchMemories(ctx context.Context, query string, limit int) ([]Me
 	if query == "" {
 		return nil, nil
 	}
+	if asOf.IsZero() {
+		return nil, errors.New("memory search timestamp is required")
+	}
 	limit = boundedLimit(limit, 10)
-	ftsQuery := `"` + strings.ReplaceAll(query, `"`, `""`) + `"`
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	ftsQuery := \`"\` + strings.ReplaceAll(query, \`"\`, \`""\`) + \`"\`
+	asOfText := asOf.UTC().Format(time.RFC3339Nano)
 
-	rows, err := db.sql.QueryContext(ctx, `
+	rows, err := db.sql.QueryContext(ctx, \`
 		SELECT m.id, m.memory_type, m.topic, m.content, m.classification,
 			m.agent_access, m.state, m.confidence, m.valid_from, m.valid_until,
 			m.superseded_by, m.source_event_id, m.created_at, m.updated_at
@@ -382,7 +392,7 @@ func (db *DB) SearchMemories(ctx context.Context, query string, limit int) ([]Me
 			AND (m.valid_until IS NULL OR m.valid_until > ?)
 		ORDER BY bm25(memories_fts), m.updated_at DESC
 		LIMIT ?
-	`, ftsQuery, now, now, now, limit)
+	\`, ftsQuery, asOfText, asOfText, asOfText, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search memories: %w", err)
 	}
