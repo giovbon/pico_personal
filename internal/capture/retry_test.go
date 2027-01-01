@@ -65,19 +65,19 @@ func TestRuntimeEventPersistenceFailureIsEncryptedAndReplayed(t *testing.T) {
 	}
 	if count!=1{t.Fatalf("persisted user event count = %d, want 1",count)}
 	var content sql.NullString
-	var sealed []byte
-	var keyID string
+	var eventSealed []byte
+	var eventKeyID string
 	if err:=rawDB.QueryRowContext(ctx,
 		"SELECT content,sealed_payload,encryption_key_id FROM interaction_events WHERE event_type='user_message'").
-		Scan(&content,&sealed,&keyID);err!=nil{
+		Scan(&content,&eventSealed,&eventKeyID);err!=nil{
 		t.Fatalf("read replayed event: %v",err)
 	}
-	if content.Valid || len(sealed)==0 || keyID!=keyring.KeyID(){
-		t.Fatalf("sensitive replay was not encrypted: content_valid=%v sealed=%d key=%q",content.Valid,len(sealed),keyID)
+	if content.Valid || len(eventSealed)==0 || eventKeyID!=keyring.KeyID(){
+		t.Fatalf("sensitive replay was not encrypted: content_valid=%v sealed=%d key=%q",content.Valid,len(eventSealed),eventKeyID)
 	}
 	aad,err:=security.AssociatedData("interaction_events","evt_retry-runtime-001")
 	if err!=nil{t.Fatalf("AssociatedData() error = %v",err)}
-	plaintext,err:=keyring.Decrypt(keyID,sealed,aad)
+	plaintext,err:=keyring.Decrypt(eventKeyID,eventSealed,aad)
 	if err!=nil{t.Fatalf("Decrypt() replayed event error = %v",err)}
 	var replayed struct{ Content string `json:"content"` }
 	if err:=json.Unmarshal(plaintext,&replayed);err!=nil{
