@@ -46,7 +46,7 @@
 - [x] Implement Policy Engine and one-operation expiring approval grants.
 - [x] Enforce policy before PicoClaw tool execution and filter sensitive tool outputs before model disclosure.
 - [x] Add Telegram approval flow with encrypted operation preview, owner authentication, decision proof, operation digest, expiry and one-use grant consumption.
-- [ ] Add credential reference/injection boundary.
+- [x] Add encrypted credential references and process-scoped MCP environment injection without LLM-visible credential arguments.
 - [x] Add a filtered owner-authenticated audit API with allowlisted metadata, sensitive-field redaction and tests.
 
 ## Milestone 5 — Web application
