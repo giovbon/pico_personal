@@ -37,6 +37,9 @@ func NewTelegramBot(db *storage.DB, keyring *security.Keyring, token, ownerID st
 	if token == "" {
 		return nil, errors.New("PICO_PERSONAL_TELEGRAM_APPROVAL_BOT_TOKEN is required")
 	}
+	if strings.ContainsAny(token, "/?#\\") {
+		return nil, errors.New("Telegram bot token contains invalid URL characters")
+	}
 	normalizedOwner, err := normalizeOwnerID(ownerID)
 	if err != nil {
 		return nil, err
@@ -63,6 +66,15 @@ func (b *TelegramBot) Run(ctx context.Context, diagnostics *log.Logger) error {
 	var me telegramUser
 	if err := b.call(ctx, "getMe", map[string]any{}, &me); err != nil {
 		return errors.New("Telegram approval bot authentication failed; verify its dedicated bot token")
+	}
+	var webhook struct {
+		URL string `json:"url"`
+	}
+	if err := b.call(ctx, "getWebhookInfo", map[string]any{}, &webhook); err != nil {
+		return errors.New("could not verify the Telegram approval bot update mode")
+	}
+	if webhook.URL != "" {
+		return errors.New("Telegram approval bot has a webhook configured; remove it before using long polling")
 	}
 	diagnostics.Printf("Telegram approval bot is running as @%s", me.Username)
 
@@ -120,8 +132,12 @@ func (b *TelegramBot) dispatchPending(ctx context.Context, diagnostics *log.Logg
 		// Claim the notification attempt before making the network call. A failed
 		// delivery can be retried after 20 seconds; a successful one records its
 		// message ID so the same request is not sent repeatedly.
-		if _, err := b.db.MarkApprovalNotificationAttempt(ctx, request.ID, time.Now().UTC(), nil); err != nil {
+		claimed, err := b.db.MarkApprovalNotificationAttempt(ctx, request.ID, time.Now().UTC(), nil)
+		if err != nil {
 			diagnostics.Printf("could not claim Telegram approval notification")
+			continue
+		}
+		if !claimed {
 			continue
 		}
 		message, err := b.buildApprovalMessage(request)
@@ -225,8 +241,7 @@ func (b *TelegramBot) handleUpdate(ctx context.Context, update telegramUpdate, d
 		return
 	}
 	callback := update.CallbackQuery
-	if callback.From.ID != b.ownerID || callback.Message == nil ||
-		callback.Message.Chat.ID != b.ownerID || callback.Message.Chat.Type != "private" {
+	if !isOwnerPrivateCallback(callback, b.ownerID) {
 		b.answerCallback(ctx, callback.ID, "Não autorizado.", true)
 		return
 	}
@@ -410,4 +425,10 @@ func waitContext(ctx context.Context, delay time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
+}
+
+func isOwnerPrivateCallback(callback *telegramCallbackQuery, ownerID int64) bool {
+	return callback != nil && callback.From.ID == ownerID &&
+		callback.Message != nil && callback.Message.Chat.ID == ownerID &&
+		callback.Message.Chat.Type == "private"
 }
