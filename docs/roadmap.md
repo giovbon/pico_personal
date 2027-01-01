@@ -25,7 +25,7 @@
 - [x] Add privacy-aware FTS5 search for documents, tasks and normal attachment metadata.
 - [x] Implement date-based Markdown daily logs with idempotent entry IDs.
 - [ ] Add compatibility mappings for the supplied tools.yaml.
-- [ ] Add import/export for Markdown and attachments.
+- [x] Add validated ZIP import/export for Markdown and attachments, with hashes, secret exclusion and explicit sensitive-data opt-in.
 - [ ] Make SilverBullet integration optional.
 
 ## Milestone 3 — Memory and search
