@@ -149,7 +149,7 @@ func (m *Manager) waitForDecision(ctx context.Context, requestID string, expires
 		select {
 		case <-ctx.Done():
 			_ = m.cancelRequest(requestID)
-			return "", ctx.Err()
+			return storage.ApprovalRequestRecord{}, ctx.Err()
 		case <-timer.C:
 			if err := m.expireRequest(requestID); err != nil {
 				return storage.ApprovalRequestRecord{}, err
