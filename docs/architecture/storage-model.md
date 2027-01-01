@@ -35,6 +35,10 @@ Memory states:
 
 A change of opinion creates a new memory and links the previous one through superseded_by. valid_from and valid_until describe when the fact applied; created_at describes when the system recorded it.
 
+The storage API creates new candidates in pending state. Only an explicit owner confirmation promotes a candidate to confirmed; discarded candidates remain available for provenance and review. Superseding a current memory is one transaction: it creates the accepted replacement, closes the previous validity interval at the replacement's valid_from, and retains the previous row. Future-effective replacements do not create a gap: ordinary search keeps returning the previous version until the replacement becomes valid. SearchMemoriesAt supports retrieval as of a supplied timestamp for historical questions.
+
+Sensitive and secret memory topic/content are encrypted before insertion. They are not present in plaintext columns or the FTS index. The owner review API decrypts them only when a local keyring is supplied; the agent search API returns only normal, confirmed, currently valid memories with agent_access=allow.
+
 ### Documents
 
 Markdown documents are first-class application data, not the memory database itself. The application can create, edit, search, organize and export them without requiring SilverBullet.
