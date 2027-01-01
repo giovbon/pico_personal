@@ -94,10 +94,18 @@ func ServeProcessHookWithApproval(
 		switch request.Method {
 		case "hook.hello":
 			if err := writeRPCResult(writer, request.ID, map[string]any{
-				"ok": true, "name": "pico-personal", "version": 1,
-				"protocol_version": 1, "modes": []string{"observe", "tool", "approve"},
+				"name": "pico-personal", "protocol_version": 1,
 			}); err != nil {
 				return err
+			}
+		case "hook.event":
+			// Current PicoClaw process hooks use hook.event for observer updates.
+			// Acknowledge events even when the current payload is not one of the
+			// legacy turn-boundary records persisted by this capture adapter.
+			if request.ID != 0 {
+				if err := writeRPCResult(writer, request.ID, map[string]any{}); err != nil {
+					return err
+				}
 			}
 		case "hook.runtime_event":
 			var event RuntimeEvent
