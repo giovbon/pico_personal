@@ -1,10 +1,12 @@
 package approval
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -60,6 +62,9 @@ func (m *Manager) Authorize(ctx context.Context, request policy.Request, operati
 	}
 	if policy.ComputeOperationDigest(operation) != request.OperationDigest {
 		return false, "tool operation digest did not match its payload", errors.New("tool approval digest mismatch")
+	}
+	if !approvalPreviewFits(operation) {
+		return false, "approval arguments cannot fit in a complete Telegram preview; operation blocked", nil
 	}
 
 	decision, err := m.engine.Evaluate(ctx, request)
@@ -254,4 +259,18 @@ func normalizeOwnerID(value string) (string, error) {
 		}
 	}
 	return value, nil
+}
+
+func approvalPreviewFits(operation []byte) bool {
+	var payload struct {
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(operation, &payload); err != nil || len(payload.Arguments) == 0 {
+		return false
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, payload.Arguments, "", "  "); err != nil {
+		return false
+	}
+	return pretty.Len() <= 3000
 }
