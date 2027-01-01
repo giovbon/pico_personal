@@ -398,56 +398,6 @@ func TestEvaluateBeforeToolUsesConservativeActionAndClassification(t *testing.T)
 	}
 }
 
-func TestServeProcessHookEnforcesPolicyBeforeToolExecution(t *testing.T) {
-	recorder, db, _, _ := newTestRecorder(t)
-	engine, err := policy.NewEngine(db)
-	if err != nil {
-		t.Fatalf("policy.NewEngine() error = %v", err)
-	}
-
-	input := strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"hook.hello","params":{"name":"pico-personal","version":1,"modes":["observe","tool"]}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"hook.before_tool","params":{"Meta":{"AgentID":"main","TurnID":"turn-policy","SessionKey":"session-policy"},"Context":{"Inbound":{"Channel":"telegram","Account":"bot","ChatID":"456"}},"Tool":"read_note","Arguments":{"note_id":"note-1"}}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"hook.before_tool","params":{"Meta":{"AgentID":"main","TurnID":"turn-policy","SessionKey":"session-policy"},"Context":{"Inbound":{"Channel":"telegram","Account":"bot","ChatID":"456"}},"Tool":"save_note","Arguments":{"content":"new note"}}}`,
-	}, "\n") + "\n"
-
-	var output bytes.Buffer
-	var diagnostics bytes.Buffer
-	if err := ServeProcessHookWithPolicy(
-		context.Background(), recorder, engine,
-		strings.NewReader(input), &output, &diagnostics,
-	); err != nil {
-		t.Fatalf("ServeProcessHookWithPolicy() error = %v", err)
-	}
-
-	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("JSON-RPC response count = %d, want 3; output=%q", len(lines), output.String())
-	}
-	want := []string{"", "continue", "deny_tool"}
-	for i, line := range lines {
-		var response struct {
-			ID uint64 `json:"id"`
-			Result struct {
-				Action string `json:"action"`
-				Reason string `json:"reason"`
-			} `json:"result"`
-		}
-		if err := json.Unmarshal([]byte(line), &response); err != nil {
-			t.Fatalf("decode response %d: %v", i, err)
-		}
-		if response.ID != uint64(i+1) {
-			t.Fatalf("response %d ID = %d, want %d", i, response.ID, i+1)
-		}
-		if response.Result.Action != want[i] {
-			t.Fatalf("response %d action = %q, want %q", i, response.Result.Action, want[i])
-		}
-		if i == 2 && !strings.Contains(response.Result.Reason, "owner approval") {
-			t.Fatalf("blocked write reason = %q, want owner approval requirement", response.Result.Reason)
-		}
-	}
-}
-
 func TestEvaluateBeforeToolFailsClosedWithoutConversationIdentity(t *testing.T) {
 	recorder, db, _, _ := newTestRecorder(t)
 	engine, err := policy.NewEngine(db)
@@ -477,9 +427,11 @@ func TestServeProcessHookWithPolicyBlocksWriteAndAllowsRead(t *testing.T) {
 	}
 
 	input := strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"hook.hello","params":{"name":"pico-personal","version":1,"modes":["observe","tool"]}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"hook.before_tool","params":{"Meta":{"AgentID":"main","TurnID":"turn-policy","SessionKey":"session-policy"},"Context":{"Inbound":{"Channel":"telegram","Account":"bot","ChatID":"456"}},"Tool":"read_note","Arguments":{"note_id":"note-1"}}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"hook.before_tool","params":{"Meta":{"AgentID":"main","TurnID":"turn-policy","SessionKey":"session-policy"},"Context":{"Inbound":{"Channel":"telegram","Account":"bot","ChatID":"456"}},"Tool":"save_note","Arguments":{"content":"new note"}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"hook.hello","params":{"name":"pico-personal","protocol_version":1}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"hook.before_tool","params":{"meta":{"turn_id":"turn-policy","session_key":"session-policy"},"context":{"inbound":{"channel":"telegram","account":"bot","chat_id":"456"}},"name":"read_note","args":{"note_id":"note-1"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"hook.approve_tool","params":{"meta":{"turn_id":"turn-policy","session_key":"session-policy"},"context":{"inbound":{"channel":"telegram","account":"bot","chat_id":"456"}},"name":"read_note","args":{"note_id":"note-1"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"hook.before_tool","params":{"meta":{"turn_id":"turn-policy","session_key":"session-policy"},"context":{"inbound":{"channel":"telegram","account":"bot","chat_id":"456"}},"name":"save_note","args":{"content":"new note"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"hook.approve_tool","params":{"meta":{"turn_id":"turn-policy","session_key":"session-policy"},"context":{"inbound":{"channel":"telegram","account":"bot","chat_id":"456"}},"name":"save_note","args":{"content":"new note"}}}`,
 	}, "\n") + "\n"
 
 	var output bytes.Buffer
@@ -492,16 +444,17 @@ func TestServeProcessHookWithPolicyBlocksWriteAndAllowsRead(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("JSON-RPC response count = %d, want 3; output=%q", len(lines), output.String())
+	if len(lines) != 5 {
+		t.Fatalf("JSON-RPC response count = %d, want 5; output=%q", len(lines), output.String())
 	}
-	expected := []string{"", "continue", "deny_tool"}
 	for i, line := range lines {
 		var response struct {
 			ID uint64 `json:"id"`
 			Result struct {
-				Action string `json:"action"`
-				Reason string `json:"reason"`
+				Action   string `json:"action"`
+				Approved bool   `json:"approved"`
+				Allow    bool   `json:"allow"`
+				Reason   string `json:"reason"`
 			} `json:"result"`
 		}
 		if err := json.Unmarshal([]byte(line), &response); err != nil {
@@ -510,11 +463,20 @@ func TestServeProcessHookWithPolicyBlocksWriteAndAllowsRead(t *testing.T) {
 		if response.ID != uint64(i+1) {
 			t.Fatalf("response %d ID = %d, want %d", i, response.ID, i+1)
 		}
-		if response.Result.Action != expected[i] {
-			t.Fatalf("response %d action = %q, want %q", i, response.Result.Action, expected[i])
-		}
-		if i == 2 && !strings.Contains(response.Result.Reason, "owner approval") {
-			t.Fatalf("blocked write reason = %q, want owner approval explanation", response.Result.Reason)
+		switch i {
+		case 1, 3:
+			if response.Result.Action != "continue" {
+				t.Fatalf("before_tool response %d = %+v, want continue", i, response.Result)
+			}
+		case 2:
+			if !response.Result.Approved || !response.Result.Allow {
+				t.Fatalf("read operation was not approved: %+v", response.Result)
+			}
+		case 4:
+			if response.Result.Approved || response.Result.Allow ||
+				!strings.Contains(response.Result.Reason, "approval") {
+				t.Fatalf("write without Telegram decision was not denied: %+v", response.Result)
+			}
 		}
 	}
 
