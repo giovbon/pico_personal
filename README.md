@@ -21,13 +21,14 @@ The repository has a working Go/SQLite foundation, versioned migrations, FTS5 in
 The storage layer now also provides:
 - Markdown document create/read/update/list and soft-delete operations;
 - task create/read/update/list and archival operations;
+- date-based Markdown daily logs with idempotent entry recording;
 - attachment storage outside SQLite using generated opaque storage keys;
 - SHA-256 and size verification when attachment content is read;
 - encryption of sensitive/secret document and task payloads, attachment binaries and attachment metadata;
 - privacy-aware FTS5 search across normal documents, tasks and attachment names/media types;
 - omission of encrypted personal content from plaintext FTS indexes.
 
-The web UI and HTTP API, local embedding generation, hybrid search/context assembly, import/export, daily logs, backup/restore controls and live Telegram test remain unfinished. The current FTS search is lexical, not semantic.
+The web UI and HTTP API, local embedding generation, hybrid search/context assembly, import/export, backup/restore controls and live Telegram test remain unfinished. The current FTS search is lexical, not semantic.
 
 ## Architecture at a glance
 
