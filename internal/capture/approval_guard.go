@@ -116,3 +116,15 @@ func normalizeToolPayload(payload *beforeToolPayload) {
 		payload.Arguments = payload.Args
 	}
 }
+
+func normalizeAfterToolPayload(payload *afterToolPayload) {
+	if payload == nil {
+		return
+	}
+	if strings.TrimSpace(payload.Tool) == "" {
+		payload.Tool = payload.Name
+	}
+	if payload.Arguments == nil {
+		payload.Arguments = payload.Args
+	}
+}
