@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
@@ -208,7 +209,10 @@ func (e *Engine) Evaluate(ctx context.Context, request Request) (Decision, error
 	default:
 		decision = e.defaultDecision(request)
 		if decision.Effect == EffectApproval {
-			decision = e.tryScopedGrant(ctx, request, at, "")
+			decision, err = e.tryScopedGrant(ctx, request, at, "")
+			if err != nil {
+				return Decision{}, err
+			}
 		}
 	}
 
@@ -514,8 +518,11 @@ func decodeStrictJSON(data []byte, target any) error {
 	if err := decoder.Decode(target); err != nil {
 		return err
 	}
-	if decoder.More() {
+	var extra any
+	if err := decoder.Decode(&extra); err == nil {
 		return errors.New("unexpected trailing JSON value")
+	} else if !errors.Is(err, io.EOF) {
+		return err
 	}
 	return nil
 }
