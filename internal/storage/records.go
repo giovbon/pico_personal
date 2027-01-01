@@ -258,7 +258,7 @@ func (db *DB) InsertToolRun(ctx context.Context, input ToolRunInput, keyring *se
 		nullableBytes(sealed), keyID, nullableString(input.ExternalRef),
 		boolInt(input.ApprovalNeeded), nullableString(input.ApprovalGrant),
 		input.StartedAt.UTC().Format(time.RFC3339Nano),
-		input.FinishedAt.UTC().Format(time.RFC3339Nano),
+		nullableTime(input.FinishedAt),
 	)
 	if err != nil {
 		return fmt.Errorf("insert tool run: %w", err)
