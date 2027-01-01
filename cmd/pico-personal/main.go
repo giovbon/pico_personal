@@ -26,12 +26,12 @@ import (
 const version = "0.1.0-dev"
 
 func main() {
-	logging, loggingErr := config.LoadLogging()
+	settings, loggingErr := config.Load()
 	if loggingErr != nil {
 		fmt.Fprintln(os.Stderr, "pico-personal:", loggingErr)
 		os.Exit(2)
 	}
-	slog.SetDefault(config.NewLogger(os.Stderr, logging))
+	slog.SetDefault(config.NewLogger(os.Stderr, settings.Logging))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {
@@ -118,7 +118,7 @@ func runHook(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("hook", flag.ContinueOnError)
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
-	keyID := flags.String("key-id", "local-v1", "master key identifier")
+	keyID := flags.String("key-id", defaultMasterKeyID(), "master key identifier")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -169,8 +169,8 @@ func runApprovals(ctx context.Context, args []string) error {
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
 	keyID := flags.String("key-id", "local-v1", "master key identifier")
-	botToken := flags.String("bot-token", os.Getenv("PICO_PERSONAL_TELEGRAM_APPROVAL_BOT_TOKEN"), "dedicated Telegram approval bot token")
-	ownerID := flags.String("owner-id", os.Getenv("PICO_PERSONAL_TELEGRAM_OWNER_ID"), "numeric Telegram owner user ID")
+	botToken := flags.String("bot-token", defaultTelegramApprovalBotToken(), "dedicated Telegram approval bot token")
+	ownerID := flags.String("owner-id", defaultTelegramOwnerID(), "numeric Telegram owner user ID")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -200,12 +200,12 @@ func runAPI(ctx context.Context, args []string) error {
 		return errors.New("expected api command: serve")
 	}
 	flags := flag.NewFlagSet("api serve", flag.ContinueOnError)
-	listenAddress := flags.String("listen", "127.0.0.1:8787", "HTTP listen address (loopback by default)")
+	listenAddress := flags.String("listen", defaultAPIListenAddress(), "HTTP listen address (loopback by default)")
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
 	keyID := flags.String("key-id", "local-v1", "master key identifier")
 	tokenPath := flags.String("token-file", defaultAPITokenPath(), "owner-only API bearer token file")
-	allowRemote := flags.Bool("allow-remote", false, "allow a non-loopback listener; place it behind TLS and a trusted proxy")
+	allowRemote := flags.Bool("allow-remote", defaultAPIAllowRemote(), "allow a non-loopback listener; place it behind TLS and a trusted proxy")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -226,7 +226,7 @@ func runAPI(ctx context.Context, args []string) error {
 		return fmt.Errorf("load API encryption key: %w", err)
 	}
 
-	token := os.Getenv("PICO_PERSONAL_API_TOKEN")
+	token := defaultAPIToken()
 	tokenCreated := false
 	if token == "" {
 		token, tokenCreated, err = api.LoadOrCreateToken(*tokenPath)
@@ -314,6 +314,47 @@ func runSecurity(args []string) error {
 	}
 	fmt.Printf("Master key ready: %s (key ID: %s). Back up this file securely; losing it makes encrypted records unrecoverable.\n", *path, ring.KeyID())
 	return nil
+}
+
+func defaultAPIListenAddress() string {
+	cfg, err := config.Load()
+	if err != nil { return "127.0.0.1:8787" }
+	return cfg.APIListenAddress
+}
+
+func defaultAPIAllowRemote() bool {
+	cfg, err := config.Load()
+	return err == nil && cfg.APIAllowRemote
+}
+
+func defaultAPIToken() string {
+	cfg, err := config.Load()
+	if err != nil { return "" }
+	return cfg.APIToken
+}
+
+func defaultTelegramApprovalBotToken() string {
+	cfg, err := config.Load()
+	if err != nil { return "" }
+	return cfg.TelegramApprovalBotToken
+}
+
+func defaultTelegramOwnerID() string {
+	cfg, err := config.Load()
+	if err != nil { return "" }
+	return cfg.TelegramOwnerID
+}
+
+func defaultMasterKeyID() string {
+	cfg, err := config.Load()
+	if err != nil { return "local-v1" }
+	return cfg.MasterKeyID
+}
+
+func defaultApprovalWait() time.Duration {
+	cfg, err := config.Load()
+	if err != nil { return 90 * time.Second }
+	return cfg.ApprovalWait
 }
 
 func defaultAPITokenPath() string {
