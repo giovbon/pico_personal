@@ -164,6 +164,17 @@ func classifyToolAction(tool string, arguments map[string]any) policy.Action {
 	}
 }
 
+func isSensitiveOutputTool(tool string) bool {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "gcal", "read_newsletters", "gmail_read", "gmail_search",
+		"read_email", "read_mail", "list_emails", "get_email",
+		"calendar_read", "calendar_search":
+		return true
+	default:
+		return false
+	}
+}
+
 func readOnlyVerb(arguments map[string]any) string {
 	if len(arguments) == 0 {
 		return ""
@@ -232,7 +243,8 @@ func (r *Recorder) EvaluateAfterTool(
 	switch {
 	case argsHaveSecret || resultHasSecret:
 		classification = "secret"
-	case security.ContainsSensitiveIdentifier(argsRedactedText) ||
+	case isSensitiveOutputTool(toolName) ||
+		security.ContainsSensitiveIdentifier(argsRedactedText) ||
 		security.ContainsSensitiveIdentifier(resultText) ||
 		len(disclosure.Media) > 0 || len(disclosure.ArtifactTags) > 0:
 		classification = "sensitive"
