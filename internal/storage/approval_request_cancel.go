@@ -34,7 +34,7 @@ func (db *DB) CancelApprovalRequest(ctx context.Context, id, auditID string, at 
 		UPDATE approval_requests
 		SET status = 'cancelled', decided_at = ?, decided_by = 'system'
 		WHERE id = ? AND status = 'pending'
-	`, at.UTC().Format(time.RFC3339Nano), id)
+	`, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), id)
 	if err != nil {
 		return false, fmt.Errorf("cancel approval request: %w", err)
 	}
@@ -52,7 +52,7 @@ func (db *DB) CancelApprovalRequest(ctx context.Context, id, auditID string, at 
 		) VALUES (?, 'system', 'telegram_approval_cancelled', 'approval_request', 'failure',
 			'approval wait ended before the owner decision', ?,
 			'{"channel":"telegram","scope":"one_operation"}', ?)
-	`, auditID, digest, at.UTC().Format(time.RFC3339Nano))
+	`, auditID, digest, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"))
 	if err != nil {
 		return false, fmt.Errorf("audit Telegram approval cancellation: %w", err)
 	}
