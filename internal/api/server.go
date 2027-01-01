@@ -471,8 +471,8 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Title = strings.TrimSpace(input.Title)
-	if input.Title == "" {
-		writeError(w, http.StatusBadRequest, "title is required")
+	if input.Title == "" || !validTaskStatus(input.Status, false) {
+		writeError(w, http.StatusBadRequest, "title and valid status are required")
 		return
 	}
 	classification := currentClassification
