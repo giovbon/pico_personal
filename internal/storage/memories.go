@@ -208,11 +208,11 @@ func (db *DB) SupersedeMemory(ctx context.Context, oldID string, replacement Mem
 	defer tx.Rollback()
 
 	var oldState string
-	var oldValidUntil sql.NullString
+	var oldValidFrom, oldValidUntil sql.NullString
 	if err := tx.QueryRowContext(ctx,
-		"SELECT state, valid_until FROM memories WHERE id = ?",
+		"SELECT state, valid_from, valid_until FROM memories WHERE id = ?",
 		oldID,
-	).Scan(&oldState, &oldValidUntil); err != nil {
+	).Scan(&oldState, &oldValidFrom, &oldValidUntil); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return MemoryRecord{}, ErrMemoryNotFound
 		}
@@ -220,6 +220,20 @@ func (db *DB) SupersedeMemory(ctx context.Context, oldID string, replacement Mem
 	}
 	if oldState != "confirmed" || oldValidUntil.Valid {
 		return MemoryRecord{}, ErrMemoryNotCurrent
+	}
+
+	validFrom := replacement.ValidFrom
+	if validFrom.IsZero() {
+		validFrom = now
+	}
+	if oldValidFrom.Valid {
+		previousStart, err := time.Parse(time.RFC3339Nano, oldValidFrom.String)
+		if err != nil {
+			return MemoryRecord{}, fmt.Errorf("parse previous memory validity start: %w", err)
+		}
+		if !validFrom.After(previousStart) {
+			return MemoryRecord{}, errors.New("replacement memory must start after the previous memory's valid_from")
+		}
 	}
 
 	topic := replacement.Topic
@@ -247,10 +261,7 @@ func (db *DB) SupersedeMemory(ctx context.Context, oldID string, replacement Mem
 		keyID = keyring.KeyID()
 	}
 
-	validFrom := replacement.ValidFrom
-	if validFrom.IsZero() {
-		validFrom = now
-	}
+	validFromText := validFrom.UTC().Format(time.RFC3339Nano)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO memories(
 			id, memory_type, topic, content, classification, agent_access,
@@ -260,7 +271,7 @@ func (db *DB) SupersedeMemory(ctx context.Context, oldID string, replacement Mem
 	`,
 		replacement.ID, replacement.Type, nullableString(topic), nullableString(content),
 		classification, access, nullableFloat(replacement.Confidence),
-		validFrom.UTC().Format(time.RFC3339Nano), nullableString(replacement.SourceEventID),
+		validFromText, nullableString(replacement.SourceEventID),
 		nullableBytes(sealed), keyID, nowText, nowText,
 	)
 	if err != nil {
@@ -271,7 +282,7 @@ func (db *DB) SupersedeMemory(ctx context.Context, oldID string, replacement Mem
 		UPDATE memories
 		SET state = 'superseded', valid_until = ?, superseded_by = ?, updated_at = ?
 		WHERE id = ? AND state = 'confirmed' AND valid_until IS NULL
-	`, nowText, replacement.ID, nowText, oldID)
+	`, validFromText, replacement.ID, nowText, oldID)
 	if err != nil {
 		return MemoryRecord{}, fmt.Errorf("supersede old memory: %w", err)
 	}
@@ -341,8 +352,10 @@ func (db *DB) ListPendingMemories(ctx context.Context, keyring *security.Keyring
 	return records, nil
 }
 
-// SearchMemories returns current, confirmed, normal memories that are explicitly
-// allowed in agent context. Sensitive data is never searched by plaintext FTS.
+// SearchMemories returns normal memories that are currently valid and explicitly
+// allowed in agent context. Superseded rows remain eligible until valid_until so
+// a future-effective replacement does not create a gap. Sensitive data is never
+// searched by plaintext FTS.
 func (db *DB) SearchMemories(ctx context.Context, query string, limit int) ([]MemoryRecord, error) {
 	if db == nil || db.sql == nil {
 		return nil, errors.New("database is not open")
@@ -364,12 +377,12 @@ func (db *DB) SearchMemories(ctx context.Context, query string, limit int) ([]Me
 		WHERE memories_fts MATCH ?
 			AND m.classification = 'normal'
 			AND m.agent_access = 'allow'
-			AND m.state = 'confirmed'
+			AND (m.state = 'confirmed' OR (m.state = 'superseded' AND m.valid_until > ?))
 			AND (m.valid_from IS NULL OR m.valid_from <= ?)
 			AND (m.valid_until IS NULL OR m.valid_until > ?)
 		ORDER BY bm25(memories_fts), m.updated_at DESC
 		LIMIT ?
-	`, ftsQuery, now, now, limit)
+	`, ftsQuery, now, now, now, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search memories: %w", err)
 	}
