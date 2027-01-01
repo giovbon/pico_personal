@@ -47,11 +47,17 @@ func TestCredentialValueEncryptedAndReferenceMetadataOnly(t *testing.T) {
 	if len(refs)!=1 || refs[0].ReferenceName!="CALENDAR_API_TOKEN" {
 		t.Fatalf("credential references = %+v",refs)
 	}
+	if err:=db.SaveCredential(ctx,"github","GITHUB_TOKEN",[]byte("github-other-server-secret"),keyring);err!=nil{
+		t.Fatalf("SaveCredential(other provider) error = %v",err)
+	}
 
 	resolved,err:=db.ResolveCredentialEnvironment(ctx,"calendar",keyring)
 	if err!=nil{t.Fatalf("ResolveCredentialEnvironment() error = %v",err)}
 	if len(resolved)!=1 || !bytes.Equal(resolved["CALENDAR_API_TOKEN"],first) {
-		t.Fatalf("resolved credential environment did not match stored value")
+		t.Fatalf("resolved credential environment did not match the selected provider")
+	}
+	if _,exists:=resolved["GITHUB_TOKEN"];exists{
+		t.Fatal("calendar MCP process received the other provider's credential")
 	}
 	wipeCredentialBytes(resolved["CALENDAR_API_TOKEN"])
 
@@ -111,6 +117,9 @@ func TestCredentialNamesRejectProcessControlVariables(t *testing.T) {
 		if err:=validateCredentialProvider(provider);err==nil{
 			t.Errorf("validateCredentialProvider(%q) unexpectedly succeeded",provider)
 		}
+	}
+	if err:=validateCredentialProvider("1password");err!=nil{
+		t.Fatalf("numeric-leading MCP server alias should be allowed: %v",err)
 	}
 }
 
