@@ -108,7 +108,7 @@ func TestCredentialReferenceDeletionRemovesCiphertext(t *testing.T) {
 }
 
 func TestCredentialNamesRejectProcessControlVariables(t *testing.T) {
-	for _,name:=range []string{"PATH","HOME","LD_PRELOAD","DYLD_INSERT_LIBRARIES","PICO_PERSONAL_DB","PICOCLAW_CONFIG","lowercase_token","bad-name","1TOKEN"}{
+	for _,name:=range []string{"PATH","HOME","LD_PRELOAD","DYLD_INSERT_LIBRARIES","PICO_PERSONAL_DB","PICOCLAW_CONFIG","PYTHONPATH","NODE_OPTIONS","RUBYOPT","PERL5OPT","JAVA_TOOL_OPTIONS","lowercase_token","bad-name","1TOKEN"}{
 		if err:=ValidateCredentialEnvironmentName(name);err==nil{
 			t.Errorf("ValidateCredentialEnvironmentName(%q) unexpectedly succeeded",name)
 		}
