@@ -98,6 +98,11 @@ type GrantRequest struct {
 	TTL             time.Duration
 }
 
+type ruleCandidate struct {
+	rule        storage.AccessPolicyRecord
+	specificity int
+}
+
 type Engine struct {
 	store *storage.DB
 	now   func() time.Time
@@ -142,11 +147,7 @@ func (e *Engine) Evaluate(ctx context.Context, request Request) (Decision, error
 		return Decision{}, err
 	}
 
-	type candidate struct {
-		rule        storage.AccessPolicyRecord
-		specificity int
-	}
-	matched := make([]candidate, 0, len(rules))
+	matched := make([]ruleCandidate, 0, len(rules))
 	for _, rule := range rules {
 		var conditions RuleConditions
 		if err := json.Unmarshal([]byte(rule.ConditionsJSON), &conditions); err != nil {
@@ -155,7 +156,7 @@ func (e *Engine) Evaluate(ctx context.Context, request Request) (Decision, error
 		if !conditionsMatch(conditions, request) {
 			continue
 		}
-		matched = append(matched, candidate{
+		matched = append(matched, ruleCandidate{
 			rule:        rule,
 			specificity: ruleSpecificity(rule, conditions),
 		})
@@ -176,6 +177,8 @@ func (e *Engine) Evaluate(ctx context.Context, request Request) (Decision, error
 
 	decision := Decision{}
 	switch {
+	case request.Classification == "secret" && request.Action != ActionRevealSecret:
+		decision = Decision{Effect: EffectDeny, Reason: "secret values are only accessible through the separately audited reveal path"}
 	case request.Classification == "secret" && request.Principal == PrincipalAgent:
 		decision = Decision{Effect: EffectDeny, Reason: "secret data is never accessible to the agent"}
 	case hasExplicitDeny(matched):
@@ -363,19 +366,26 @@ func (e *Engine) auditDecision(ctx context.Context, request Request, decision De
 	}
 	details, err := json.Marshal(map[string]string{
 		"classification": request.Classification,
-		"purpose":        request.Purpose,
-		"tool":           request.Tool,
 		"policy_id":      decision.PolicyID,
 		"grant_id":       decision.GrantID,
+		"tool":           request.Tool,
 	})
 	if err != nil {
 		return err
 	}
+	resourceID := request.ResourceID
+	destination := request.Destination
+	if request.Classification != "normal" {
+		// Sensitive/secret identifiers and destinations are intentionally omitted
+		// from audit metadata; the operation digest is sufficient for correlation.
+		resourceID = ""
+		destination = ""
+	}
 	return e.store.AppendAuditEntry(ctx, storage.AuditEntry{
 		ID: id, Principal: request.Principal, Action: string(request.Action),
-		ResourceType: request.ResourceType, ResourceID: request.ResourceID,
+		ResourceType: request.ResourceType, ResourceID: resourceID,
 		Decision: string(decision.Effect), Reason: decision.Reason,
-		Destination: request.Destination, OperationDigest: request.OperationDigest,
+		Destination: destination, OperationDigest: request.OperationDigest,
 		ConversationID: request.ConversationID, TurnID: request.TurnID,
 		DetailsJSON: string(details), CreatedAt: at,
 	})
@@ -463,10 +473,7 @@ func effectRank(effect Effect) int {
 	}
 }
 
-func hasExplicitDeny(candidates []struct {
-	rule        storage.AccessPolicyRecord
-	specificity int
-}) bool {
+func hasExplicitDeny(candidates []ruleCandidate) bool {
 	for _, item := range candidates {
 		if item.rule.Effect == string(EffectDeny) {
 			return true
@@ -475,13 +482,7 @@ func hasExplicitDeny(candidates []struct {
 	return false
 }
 
-func firstDeny(candidates []struct {
-	rule        storage.AccessPolicyRecord
-	specificity int
-}) struct {
-	rule        storage.AccessPolicyRecord
-	specificity int
-} {
+func firstDeny(candidates []ruleCandidate) ruleCandidate {
 	for _, item := range candidates {
 		if item.rule.Effect == string(EffectDeny) {
 			return item
