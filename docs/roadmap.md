@@ -22,6 +22,7 @@
 - [x] Implement Markdown document CRUD in SQLite, including soft deletion.
 - [x] Implement attachment storage with random storage keys and SHA-256 verification.
 - [x] Implement task CRUD, status transitions and archival.
+- [x] Add privacy-aware FTS5 search for documents, tasks and normal attachment metadata.
 - [ ] Implement daily log workflows.
 - [ ] Add compatibility mappings for the supplied tools.yaml.
 - [ ] Add import/export for Markdown and attachments.

@@ -24,9 +24,10 @@ The storage layer now also provides:
 - attachment storage outside SQLite using generated opaque storage keys;
 - SHA-256 and size verification when attachment content is read;
 - encryption of sensitive/secret document and task payloads, attachment binaries and attachment metadata;
-- omission of encrypted personal content from the plaintext FTS indexes.
+- privacy-aware FTS5 search across normal documents, tasks and attachment names/media types;
+- omission of encrypted personal content from plaintext FTS indexes.
 
-The web UI, HTTP API, embedding generation, hybrid search/context assembly, import/export, daily logs, backup/restore controls and live Telegram test remain unfinished.
+The web UI and HTTP API, local embedding generation, hybrid search/context assembly, import/export, daily logs, backup/restore controls and live Telegram test remain unfinished. The current FTS search is lexical, not semantic.
 
 ## Architecture at a glance
 
