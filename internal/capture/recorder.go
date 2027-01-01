@@ -196,12 +196,9 @@ func (r *Recorder) RecordAfterTool(ctx context.Context, payload afterToolPayload
 		resultText = payload.Result.ForLLM
 		if payload.Result.ForUser != "" && payload.Result.ForUser != payload.Result.ForLLM {
 			if resultText != "" {
-				resultText += "
-
-"
+				resultText += "\n\n"
 			}
-			resultText += "[User-facing result]
-" + payload.Result.ForUser
+			resultText += "[User-facing result]\n" + payload.Result.ForUser
 		}
 		if payload.Result.IsError {
 			status = "failed"
@@ -303,7 +300,7 @@ func (r *Recorder) recordInteraction(
 	_ = metadataRedacted
 	eventID := event.ID
 	if eventID == "" {
-		eventID, err = r.keyring.Token("runtime-event", event.Kind+" "+event.Scope.TurnID+" "+event.Time.UTC().Format(time.RFC3339Nano))
+		eventID, err = r.keyring.Token("runtime-event", event.Kind+"\x00"+event.Scope.TurnID+"\x00"+event.Time.UTC().Format(time.RFC3339Nano))
 		if err != nil {
 			return err
 		}
@@ -338,9 +335,9 @@ func (r *Recorder) ensureConversation(
 	}
 	identity := strings.TrimSpace(sessionKey)
 	if identity == "" {
-		identity = strings.TrimSpace(account) + " " + strings.TrimSpace(chatID)
+		identity = strings.TrimSpace(account) + "\x00" + strings.TrimSpace(chatID)
 	}
-	if identity == " " || identity == "" {
+	if identity == "\x00" || identity == "" {
 		return "", errors.New("cannot associate event with a conversation: no session or chat identity")
 	}
 
@@ -355,7 +352,7 @@ func (r *Recorder) ensureConversation(
 			return "", err
 		}
 	}
-	conversationToken, err := r.keyring.Token("conversation:"+channel, identity+" "+topicID)
+	conversationToken, err := r.keyring.Token("conversation:"+channel, identity+"\x00"+topicID)
 	if err != nil {
 		return "", err
 	}
