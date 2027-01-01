@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 )
@@ -228,4 +227,88 @@ func floatPointer(value float64) *float64 {
 	return &value
 }
 
-var _ = time.Second
+
+func TestSupersedeMemoryPreservesFutureEffectiveDate(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	old, err := db.CreatePendingMemory(ctx, MemoryInput{
+		ID: "memory-future-old",
+		Type: "fact",
+		Topic: "router",
+		Content: "The router uses firmware version 2.0",
+	}, nil)
+	if err != nil {
+		t.Fatalf("CreatePendingMemory() old error = %v", err)
+	}
+	if err := db.ConfirmMemory(ctx, old.ID); err != nil {
+		t.Fatalf("ConfirmMemory() old error = %v", err)
+	}
+
+	now := time.Now().UTC()
+	effectiveAt := now.Add(2 * time.Hour)
+	replacement, err := db.SupersedeMemory(ctx, old.ID, MemoryInput{
+		ID: "memory-future-new",
+		Type: "fact",
+		Topic: "router",
+		Content: "The router uses firmware version 2.1",
+		ValidFrom: effectiveAt,
+	}, nil)
+	if err != nil {
+		t.Fatalf("SupersedeMemory() error = %v", err)
+	}
+
+	previous, err := db.GetMemory(ctx, old.ID, nil)
+	if err != nil {
+		t.Fatalf("GetMemory() old error = %v", err)
+	}
+	if previous.ValidUntil == nil || !previous.ValidUntil.Equal(effectiveAt) {
+		t.Fatalf("old valid_until = %v, want %v", previous.ValidUntil, effectiveAt)
+	}
+	if replacement.ValidFrom == nil || !replacement.ValidFrom.Equal(effectiveAt) {
+		t.Fatalf("replacement valid_from = %v, want %v", replacement.ValidFrom, effectiveAt)
+	}
+
+	beforeEffective, err := db.SearchMemoriesAt(ctx, "router firmware", now.Add(time.Hour), 10)
+	if err != nil {
+		t.Fatalf("SearchMemoriesAt() before effective date error = %v", err)
+	}
+	if len(beforeEffective) != 1 || beforeEffective[0].ID != old.ID {
+		t.Fatalf("before effective date results = %+v, want old memory only", beforeEffective)
+	}
+
+	afterEffective, err := db.SearchMemoriesAt(ctx, "router firmware", effectiveAt.Add(time.Second), 10)
+	if err != nil {
+		t.Fatalf("SearchMemoriesAt() after effective date error = %v", err)
+	}
+	if len(afterEffective) != 1 || afterEffective[0].ID != replacement.ID {
+		t.Fatalf("after effective date results = %+v, want replacement only", afterEffective)
+	}
+}
+
+func TestSupersedeMemoryRejectsReplacementBeforePreviousValidity(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	start := time.Now().UTC().Add(-time.Hour)
+	old, err := db.CreatePendingMemory(ctx, MemoryInput{
+		ID: "memory-old-start",
+		Type: "fact",
+		Content: "The project uses Go 1.24",
+		ValidFrom: start,
+	}, nil)
+	if err != nil {
+		t.Fatalf("CreatePendingMemory() error = %v", err)
+	}
+	if err := db.ConfirmMemory(ctx, old.ID); err != nil {
+		t.Fatalf("ConfirmMemory() error = %v", err)
+	}
+
+	_, err = db.SupersedeMemory(ctx, old.ID, MemoryInput{
+		ID: "memory-invalid-start",
+		Type: "fact",
+		Content: "The project uses Go 1.25",
+		ValidFrom: start.Add(-time.Minute),
+	}, nil)
+	if err == nil {
+		t.Fatal("SupersedeMemory() accepted a replacement starting before the previous memory")
+	}
+}
