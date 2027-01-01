@@ -3,10 +3,10 @@ package security
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
-	"bytes"
 	"fmt"
 	"io"
 	"os"
