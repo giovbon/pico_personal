@@ -124,7 +124,7 @@ func TestRecordRuntimeEventEncryptsSensitiveTurnContent(t *testing.T) {
 		t.Fatalf("RecordRuntimeEvent() error = %v", err)
 	}
 
-	var content string
+	var content sql.NullString
 	var sealed []byte
 	var keyID string
 	if err := db.QueryRowContext(context.Background(),
@@ -132,8 +132,8 @@ func TestRecordRuntimeEventEncryptsSensitiveTurnContent(t *testing.T) {
 	).Scan(&content, &sealed, &keyID); err != nil {
 		t.Fatalf("read sensitive event: %v", err)
 	}
-	if content != "" || len(sealed) == 0 || keyID != "test-v1" {
-		t.Fatalf("sensitive event plaintext=%q sealed=%d key=%q", content, len(sealed), keyID)
+	if content.Valid || len(sealed) == 0 || keyID != "test-v1" {
+		t.Fatalf("sensitive event plaintext_valid=%v sealed=%d key=%q", content.Valid, len(sealed), keyID)
 	}
 }
 
