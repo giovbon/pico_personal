@@ -133,7 +133,8 @@ func TestSensitiveInteractionIsEncryptedAndNotIndexed(t *testing.T) {
 		t.Fatal("sensitive event was not inserted")
 	}
 
-	var content, metadata string
+	var content sql.NullString
+	var metadata string
 	var sealed []byte
 	var keyID string
 	if err := db.sql.QueryRowContext(context.Background(),
@@ -141,8 +142,8 @@ func TestSensitiveInteractionIsEncryptedAndNotIndexed(t *testing.T) {
 	).Scan(&content, &metadata, &sealed, &keyID); err != nil {
 		t.Fatalf("read encrypted event: %v", err)
 	}
-	if content != "" || metadata != "{}" || len(sealed) == 0 {
-		t.Fatalf("sensitive plaintext columns not empty: content=%q metadata=%q sealed=%d", content, metadata, len(sealed))
+	if content.Valid || metadata != "{}" || len(sealed) == 0 {
+		t.Fatalf("sensitive plaintext columns not empty: content_valid=%v metadata=%q sealed=%d", content.Valid, metadata, len(sealed))
 	}
 	aad, err := security.AssociatedData("interaction_events", "event-sensitive")
 	if err != nil {
@@ -158,7 +159,7 @@ func TestSensitiveInteractionIsEncryptedAndNotIndexed(t *testing.T) {
 
 	var matches int
 	if err := db.sql.QueryRowContext(context.Background(),
-		"SELECT COUNT(*) FROM interaction_events_fts WHERE interaction_events_fts MATCH 'person@example.com'",
+		"SELECT COUNT(*) FROM interaction_events_fts WHERE interaction_events_fts MATCH 'person'",
 	).Scan(&matches); err != nil {
 		t.Fatalf("query sensitive event FTS: %v", err)
 	}
@@ -220,7 +221,7 @@ func TestToolRunFTSIndexesOnlyNormalResults(t *testing.T) {
 		t.Fatalf("normal tool FTS matches = %d, want 1", matches)
 	}
 	if err := db.sql.QueryRowContext(context.Background(),
-		"SELECT COUNT(*) FROM tool_runs_fts WHERE tool_runs_fts MATCH 'private@example.com'",
+		"SELECT COUNT(*) FROM tool_runs_fts WHERE tool_runs_fts MATCH 'private'",
 	).Scan(&matches); err != nil {
 		t.Fatalf("query sensitive tool FTS: %v", err)
 	}
