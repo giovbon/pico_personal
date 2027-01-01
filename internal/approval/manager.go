@@ -2,6 +2,7 @@ package approval
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -57,6 +58,9 @@ func (m *Manager) Authorize(ctx context.Context, request policy.Request, operati
 	if _, redacted := security.RedactSecrets(string(operation)); redacted {
 		return false, "credential-bearing tool arguments cannot be approved", nil
 	}
+	if policy.ComputeOperationDigest(operation) != request.OperationDigest {
+		return false, "tool operation digest did not match its payload", errors.New("tool approval digest mismatch")
+	}
 
 	decision, err := m.engine.Evaluate(ctx, request)
 	if err != nil {
@@ -73,7 +77,7 @@ func (m *Manager) Authorize(ctx context.Context, request policy.Request, operati
 	if err != nil {
 		return false, "could not create approval request", err
 	}
-	associatedData, err := security.AssociatedData("approval_request", requestID)
+	associatedData, err := security.AssociatedData("approval_request", requestID+":"+request.OperationDigest)
 	if err != nil {
 		return false, "could not protect approval request", err
 	}
@@ -104,23 +108,26 @@ func (m *Manager) Authorize(ctx context.Context, request policy.Request, operati
 		return false, "could not persist approval request", err
 	}
 
-	status, err := m.waitForDecision(ctx, requestID, expiresAt)
+	decisionRecord, err := m.waitForDecision(ctx, requestID, expiresAt)
 	if err != nil {
 		return false, "approval could not be verified", err
 	}
-	switch status {
+	switch decisionRecord.Status {
 	case "rejected":
 		return false, "the owner rejected this operation", nil
 	case "expired", "cancelled":
 		return false, "owner approval was not received before the request expired", nil
 	case "approved":
+		if err := m.verifyDecisionProof(decisionRecord); err != nil {
+			return false, "Telegram approval proof is invalid; operation blocked", err
+		}
 		return m.issueAndConsumeGrant(ctx, request)
 	default:
 		return false, "approval request ended without a valid decision", nil
 	}
 }
 
-func (m *Manager) waitForDecision(ctx context.Context, requestID string, expiresAt time.Time) (string, error) {
+func (m *Manager) waitForDecision(ctx context.Context, requestID string, expiresAt time.Time) (storage.ApprovalRequestRecord, error) {
 	ticker := time.NewTicker(m.pollInterval)
 	defer ticker.Stop()
 	timer := time.NewTimer(time.Until(expiresAt))
@@ -129,14 +136,14 @@ func (m *Manager) waitForDecision(ctx context.Context, requestID string, expires
 	for {
 		record, err := m.db.GetApprovalRequest(ctx, requestID)
 		if err != nil {
-			return "", err
+			return storage.ApprovalRequestRecord{}, err
 		}
 		switch record.Status {
 		case "approved", "rejected", "expired", "cancelled":
-			return record.Status, nil
+			return record, nil
 		case "pending":
 		default:
-			return "", fmt.Errorf("approval request has unexpected state %q", record.Status)
+			return storage.ApprovalRequestRecord{}, fmt.Errorf("approval request has unexpected state %q", record.Status)
 		}
 
 		select {
@@ -145,11 +152,33 @@ func (m *Manager) waitForDecision(ctx context.Context, requestID string, expires
 			return "", ctx.Err()
 		case <-timer.C:
 			if err := m.expireRequest(requestID); err != nil {
-				return "", err
+				return storage.ApprovalRequestRecord{}, err
 			}
 		case <-ticker.C:
 		}
 	}
+}
+
+func (m *Manager) verifyDecisionProof(record storage.ApprovalRequestRecord) error {
+	if record.Status != "approved" || record.DecidedBy != "telegram_owner" ||
+		record.DecidedAt == nil || record.DecisionProof == "" {
+		return errors.New("approval decision metadata is incomplete or untrusted")
+	}
+	expected, err := m.keyring.Token(
+		"approval-decision:"+record.ID,
+		approvalDecisionMaterial(record.Status, record.DecidedBy, *record.DecidedAt),
+	)
+	if err != nil {
+		return fmt.Errorf("compute Telegram approval proof: %w", err)
+	}
+	if !hmac.Equal([]byte(expected), []byte(record.DecisionProof)) {
+		return errors.New("Telegram approval decision HMAC did not match")
+	}
+	return nil
+}
+
+func approvalDecisionMaterial(status, decidedBy string, at time.Time) string {
+	return status + "|" + decidedBy + "|" + at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00")
 }
 
 func (m *Manager) issueAndConsumeGrant(ctx context.Context, request policy.Request) (bool, string, error) {
