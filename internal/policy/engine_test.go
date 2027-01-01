@@ -216,13 +216,25 @@ func TestSecretCannotBeAllowedToAgentByPolicy(t *testing.T) {
 func TestScopedGrantIsOperationBoundAndSingleUse(t *testing.T) {
 	engine, db, _ := newTestEngine(t)
 	ctx := context.Background()
+	conversationID, err := db.EnsureConversation(ctx, storage.ConversationInput{
+		ID: "conv-policy", Channel: "telegram", ExternalChatRef: "local-v1.policy-chat",
+	})
+	if err != nil {
+		t.Fatalf("EnsureConversation() error = %v", err)
+	}
+	otherConversationID, err := db.EnsureConversation(ctx, storage.ConversationInput{
+		ID: "conv-policy-other", Channel: "telegram", ExternalChatRef: "local-v1.policy-chat-other",
+	})
+	if err != nil {
+		t.Fatalf("EnsureConversation() other error = %v", err)
+	}
 	canonical := []byte(`{"tool":"gmail_send","to":"pessoa@example.com","subject":"invoice"}`)
 	digest := ComputeOperationDigest(canonical)
 	request := Request{
 		Principal: "tool:gmail_send", Action: ActionToolWrite,
 		ResourceType: "tool", ResourceID: "gmail_send", Classification: "sensitive",
 		Destination: "gmail", Purpose: "send_message", Tool: "gmail_send",
-		OperationDigest: digest, TurnID: "turn-1",
+		OperationDigest: digest, ConversationID: conversationID, TurnID: "turn-1",
 	}
 
 	before, err := engine.Evaluate(ctx, request)
@@ -245,6 +257,16 @@ func TestScopedGrantIsOperationBoundAndSingleUse(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("IssueGrant() error = %v", err)
+	}
+
+	wrongConversation := request
+	wrongConversation.ConversationID = otherConversationID
+	mismatch, err := engine.Evaluate(ctx, wrongConversation)
+	if err != nil {
+		t.Fatalf("Evaluate() wrong conversation error = %v", err)
+	}
+	if mismatch.Effect != EffectApproval || !mismatch.RequiresApproval {
+		t.Fatalf("wrong-conversation decision = %+v, want approval_required", mismatch)
 	}
 
 	approved, err := engine.Evaluate(ctx, request)
@@ -375,5 +397,40 @@ func TestComputeOperationDigestIsStable(t *testing.T) {
 	second := ComputeOperationDigest(input)
 	if first != second || len(first) != 64 {
 		t.Fatalf("digest = %q and %q; want stable 64-character SHA-256", first, second)
+	}
+}
+
+func TestEvaluateRejectsFreeTextMetadata(t *testing.T) {
+	engine, _, _ := newTestEngine(t)
+
+	request := Request{
+		Principal: PrincipalAgent, Action: ActionMemoryContext,
+		ResourceType: "memory", ResourceID: "pessoa@example.com",
+		Classification: "normal",
+	}
+	if _, err := engine.Evaluate(context.Background(), request); err == nil {
+		t.Fatal("Evaluate() accepted a free-text resource ID that could leak into audit metadata")
+	}
+
+	request.ResourceID = "mem-1"
+	request.OperationDigest = "raw user supplied content"
+	if _, err := engine.Evaluate(context.Background(), request); err == nil {
+		t.Fatal("Evaluate() accepted a non-digest operation value")
+	}
+}
+
+func TestIssueGrantRejectsFreeTextScope(t *testing.T) {
+	engine, _, _ := newTestEngine(t)
+	_, err := engine.IssueGrant(context.Background(), GrantRequest{
+		Principal: PrincipalAgent, IssuedBy: PrincipalAdmin,
+		Scope: GrantScope{
+			Action: ActionToolWrite, ResourceType: "tool",
+			Purpose: "send this private message to pessoa@example.com",
+		},
+		OperationDigest: ComputeOperationDigest([]byte("payload")),
+		TTL: time.Minute,
+	})
+	if err == nil {
+		t.Fatal("IssueGrant() accepted free text in a scope field")
 	}
 }
