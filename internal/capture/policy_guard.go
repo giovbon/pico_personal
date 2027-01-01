@@ -26,6 +26,16 @@ type canonicalToolOperation struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
+type canonicalToolDisclosure struct {
+	Tool            string          `json:"tool"`
+	Arguments       json.RawMessage `json:"arguments"`
+	ForLLM          string          `json:"for_llm"`
+	ForUser         string          `json:"for_user"`
+	Media           []string        `json:"media,omitempty"`
+	ArtifactTags    []string        `json:"artifact_tags,omitempty"`
+	ResponseHandled bool            `json:"response_handled"`
+}
+
 type toolPolicyResult struct {
 	Action string
 	Reason string
@@ -169,4 +179,105 @@ func readOnlyVerb(arguments map[string]any) string {
 		}
 	}
 	return ""
+}
+
+
+// EvaluateAfterTool checks whether the tool result may be returned to the
+// model. The caller must capture the original result first, then replace it
+// with a withheld placeholder when this function returns modify.
+func (r *Recorder) EvaluateAfterTool(
+	ctx context.Context,
+	engine *policy.Engine,
+	payload afterToolPayload,
+) (toolPolicyResult, error) {
+	if r == nil || r.db == nil || r.keyring == nil || engine == nil {
+		return toolPolicyResult{}, errors.New("tool disclosure guard is not initialized")
+	}
+	toolName := strings.TrimSpace(payload.Tool)
+	if toolName == "" {
+		return toolPolicyResult{}, errors.New("after_tool payload has no tool name")
+	}
+
+	channel, account, chatID, topicID := "", "", "", ""
+	if payload.Context != nil && payload.Context.Inbound != nil {
+		channel = payload.Context.Inbound.Channel
+		account = payload.Context.Inbound.Account
+		chatID = payload.Context.Inbound.ChatID
+		topicID = payload.Context.Inbound.TopicID
+	}
+	conversationID, err := r.ensureConversation(
+		ctx, channel, account, payload.Meta.SessionKey, chatID, topicID,
+	)
+	if err != nil {
+		return toolPolicyResult{}, fmt.Errorf("resolve tool-result conversation: %w", err)
+	}
+
+	argumentsJSON, err := json.Marshal(payload.Arguments)
+	if err != nil {
+		return toolPolicyResult{}, fmt.Errorf("encode tool-result arguments: %w", err)
+	}
+	disclosure := canonicalToolDisclosure{Tool: toolName, Arguments: argumentsJSON}
+	classification := "normal"
+	if payload.Result != nil {
+		disclosure.ForLLM = payload.Result.ForLLM
+		disclosure.ForUser = payload.Result.ForUser
+		disclosure.Media = append([]string(nil), payload.Result.Media...)
+		disclosure.ArtifactTags = append([]string(nil), payload.Result.ArtifactTags...)
+		disclosure.ResponseHandled = payload.Result.ResponseHandled
+	}
+
+	argsRedactedText, argsHaveSecret := security.RedactSecrets(string(argumentsJSON))
+	resultText := disclosure.ForLLM + "\n" + disclosure.ForUser
+	_, resultHasSecret := security.RedactSecrets(resultText)
+	switch {
+	case argsHaveSecret || resultHasSecret:
+		classification = "secret"
+	case security.ContainsSensitiveIdentifier(argsRedactedText) ||
+		security.ContainsSensitiveIdentifier(resultText) ||
+		len(disclosure.Media) > 0 || len(disclosure.ArtifactTags) > 0:
+		classification = "sensitive"
+	}
+
+	canonical, err := json.Marshal(disclosure)
+	if err != nil {
+		return toolPolicyResult{}, fmt.Errorf("encode tool-result disclosure digest: %w", err)
+	}
+	digest := policy.ComputeOperationDigest(canonical)
+	turnRef := ""
+	if payload.Meta.TurnID != "" {
+		turnRef, err = r.keyring.Token("turn:"+channel, payload.Meta.TurnID)
+		if err != nil {
+			return toolPolicyResult{}, fmt.Errorf("pseudonymize tool-result turn: %w", err)
+		}
+	}
+
+	decision, err := engine.Evaluate(ctx, policy.Request{
+		Principal:       policy.PrincipalAgent,
+		Action:          policy.ActionExternalModelDisclosure,
+		ResourceType:    "tool_result",
+		ResourceID:      toolName,
+		Classification:  classification,
+		Destination:     "external_model",
+		Purpose:         "tool_result_context",
+		Tool:            toolName,
+		OperationDigest: digest,
+		ConversationID:  conversationID,
+		TurnID:          turnRef,
+	})
+	if err != nil {
+		return toolPolicyResult{}, fmt.Errorf("evaluate tool-result disclosure: %w", err)
+	}
+	if decision.Allowed {
+		return toolPolicyResult{Action: "continue", Reason: decision.Reason}, nil
+	}
+	if decision.Effect == policy.EffectApproval || decision.RequiresApproval {
+		return toolPolicyResult{
+			Action: "modify",
+			Reason: "Sensitive tool output was withheld because owner approval is required.",
+		}, nil
+	}
+	return toolPolicyResult{
+		Action: "modify",
+		Reason: "Tool output was withheld by PicoPersonal policy.",
+	}, nil
 }
