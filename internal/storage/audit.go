@@ -26,6 +26,10 @@ func (db *DB) SearchAuditEntries(ctx context.Context, filter AuditFilter) ([]Aud
 	if db == nil || db.sql == nil {
 		return nil, 0, errors.New("database is not open")
 	}
+	filter.Principal = strings.TrimSpace(filter.Principal)
+	filter.Action = strings.TrimSpace(filter.Action)
+	filter.ResourceType = strings.TrimSpace(filter.ResourceType)
+	filter.Decision = strings.TrimSpace(filter.Decision)
 	for name, value := range map[string]string{
 		"principal": filter.Principal,
 		"action": filter.Action,
