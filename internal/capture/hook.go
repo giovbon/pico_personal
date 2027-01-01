@@ -136,7 +136,7 @@ func ServeProcessHookWithPolicy(
 			}
 			if err := recorder.RecordAfterTool(ctx, payload); err != nil {
 				logWriter.Printf("persist after_tool result: blocked")
-				if err := writeRPCResult(writer, request.ID, withheldToolResult("Tool output could not be safely recorded and was withheld.")); err != nil {
+				if err := writeRPCResult(writer, request.ID, withheldToolResult("Tool output could not be safely recorded and was withheld.", payload.Result != nil && payload.Result.Async)); err != nil {
 					return err
 				}
 				continue
