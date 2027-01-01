@@ -1016,6 +1016,9 @@ func safeAuditText(value string) string {
 	if strings.TrimSpace(value) == "" {
 		return ""
 	}
+	if len(value) > 4096 {
+		return "[REDACTED]"
+	}
 	result := security.SanitizeText(value)
 	if result.SecretRedacted || result.Sensitive {
 		return "[REDACTED]"
@@ -1027,6 +1030,9 @@ func safeAuditText(value string) string {
 }
 
 func safeAuditDetails(raw string) map[string]string {
+	if len(raw) > 4096 {
+		return nil
+	}
 	var decoded map[string]any
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded == nil {
 		return nil
