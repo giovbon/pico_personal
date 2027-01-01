@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/giovbon/pico_personal/internal/capture"
 	"github.com/giovbon/pico_personal/internal/security"
 	"github.com/giovbon/pico_personal/internal/storage"
 )
@@ -35,6 +36,8 @@ func run(ctx context.Context, args []string) error {
 		return runDB(ctx, args[1:])
 	case "security":
 		return runSecurity(args[1:])
+	case "hook":
+		return runHook(ctx, args[1:])
 	case "help", "-h", "--help":
 		printUsage()
 		return nil
@@ -87,6 +90,35 @@ func runDB(ctx context.Context, args []string) error {
 	default:
 		return fmt.Errorf("unknown database command %q", command)
 	}
+}
+
+func runHook(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("hook", flag.ContinueOnError)
+	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
+	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
+	keyID := flags.String("key-id", "local-v1", "master key identifier")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+
+	db, err := storage.Open(ctx, *dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.Migrate(ctx); err != nil {
+		return fmt.Errorf("prepare capture database: %w", err)
+	}
+
+	keyring, err := security.LoadOrCreate(*keyPath, *keyID)
+	if err != nil {
+		return fmt.Errorf("load capture encryption key: %w", err)
+	}
+	recorder, err := capture.NewRecorder(db, keyring)
+	if err != nil {
+		return err
+	}
+	return capture.ServeProcessHook(ctx, recorder, os.Stdin, os.Stdout, os.Stderr)
 }
 
 func runSecurity(args []string) error {
@@ -147,6 +179,7 @@ Usage:
   pico-personal db migrate [--path PATH]
   pico-personal db status  [--path PATH]
   pico-personal security init-key [--path PATH] [--key-id ID]
+  pico-personal hook [--db PATH] [--key-file PATH] [--key-id ID]
 
 Environment:
   PICO_PERSONAL_DB   SQLite database path
