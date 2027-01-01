@@ -677,6 +677,10 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
+	if strings.TrimSpace(header.Filename) == "" {
+		writeError(w, http.StatusBadRequest, "attachment filename is required")
+		return
+	}
 	content, err := io.ReadAll(io.LimitReader(file, maxAttachmentBytes+1))
 	if err != nil || len(content) > maxAttachmentBytes {
 		writeError(w, http.StatusBadRequest, "attachment exceeds 25 MiB")
@@ -891,6 +895,10 @@ func writeStorageError(w http.ResponseWriter, err error) {
 	case errors.Is(err, storage.ErrDocumentNotFound), errors.Is(err, storage.ErrTaskNotFound),
 		errors.Is(err, storage.ErrAttachmentNotFound):
 		writeError(w, http.StatusNotFound, "record not found")
+	case errors.Is(err, storage.ErrDailyLogEntryConflict):
+		writeError(w, http.StatusConflict, "daily log entry ID belongs to another date")
+	case errors.Is(err, storage.ErrEmptySearchQuery):
+		writeError(w, http.StatusBadRequest, "search query must contain at least one word")
 	default:
 		writeError(w, http.StatusInternalServerError, "storage operation failed")
 	}
