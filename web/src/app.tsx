@@ -239,12 +239,18 @@ function App(): JSX.Element {
 
     const load = async () => {
       try {
-        const [status, docs, taskItems, auditPage] = await Promise.all([
+        const [status, docs, taskItems] = await Promise.all([
           api<Health>(token, "/api/v1/health"),
           api<DocumentRecord[]>(token, "/api/v1/documents?limit=50&offset=0"),
           api<TaskRecord[]>(token, "/api/v1/tasks?limit=50&offset=0"),
-          api<AuditPage>(token, "/api/v1/audit?limit=8&offset=0"),
         ]);
+        let auditPage: AuditPage = { entries: [], total: 0, limit: 8, offset: 0 };
+        try {
+          auditPage = await api<AuditPage>(token, "/api/v1/audit?limit=8&offset=0");
+        } catch (auditCause) {
+          if ((auditCause as APIError).status === 401) throw auditCause;
+          setError(auditCause instanceof Error ? auditCause.message : "Auditoria indisponível.");
+        }
         if (!active) return;
         setHealth(status);
         setDocuments(docs);
@@ -272,7 +278,7 @@ function App(): JSX.Element {
     setRefreshKey((current) => current + 1);
   };
 
-  const createDocument = async (title: string, folder: string, content: string) => {
+  const createDocument = async (title: string, folder: string, content: string): Promise<boolean> => {
     setWorking(true);
     setError("");
     try {
@@ -282,14 +288,16 @@ function App(): JSX.Element {
       });
       setNotice("Documento criado.");
       refresh(false);
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível criar o documento.");
+      return false;
     } finally {
       setWorking(false);
     }
   };
 
-  const createTask = async (title: string, details: string) => {
+  const createTask = async (title: string, details: string): Promise<boolean> => {
     setWorking(true);
     setError("");
     try {
@@ -299,8 +307,10 @@ function App(): JSX.Element {
       });
       setNotice("Tarefa criada.");
       refresh(false);
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível criar a tarefa.");
+      return false;
     } finally {
       setWorking(false);
     }
@@ -463,7 +473,7 @@ function App(): JSX.Element {
             />
           )}
           {section === "audit" && (
-            <AuditPage token={token} onError={setError} />
+            <AuditPage token={token} onError={setError} onUnauthorized={logout} />
           )}
           <footer class="content-footer">
             <span>PicoPersonal</span>
@@ -593,7 +603,7 @@ function DocumentsPage({
   documents: DocumentRecord[];
   loading: boolean;
   working: boolean;
-  onCreate: (title: string, folder: string, content: string) => Promise<void>;
+  onCreate: (title: string, folder: string, content: string) => Promise<boolean>;
 }): JSX.Element {
   const [showForm, setShowForm] = useState(false);
   const [title, setTitle] = useState("");
@@ -603,7 +613,8 @@ function DocumentsPage({
   const submit = async (event: JSX.TargetedEvent<HTMLFormElement, SubmitEvent>) => {
     event.preventDefault();
     if (!title.trim()) return;
-    await onCreate(title.trim(), folder.trim(), content);
+    const saved = await onCreate(title.trim(), folder.trim(), content);
+    if (!saved) return;
     setTitle("");
     setContent("");
     setShowForm(false);
@@ -662,7 +673,7 @@ function TasksPage({
   tasks: TaskRecord[];
   loading: boolean;
   working: boolean;
-  onCreate: (title: string, details: string) => Promise<void>;
+  onCreate: (title: string, details: string) => Promise<boolean>;
   onComplete: (task: TaskRecord) => void;
 }): JSX.Element {
   const [title, setTitle] = useState("");
@@ -679,7 +690,8 @@ function TasksPage({
   const submit = async (event: JSX.TargetedEvent<HTMLFormElement, SubmitEvent>) => {
     event.preventDefault();
     if (!title.trim()) return;
-    await onCreate(title.trim(), details.trim());
+    const saved = await onCreate(title.trim(), details.trim());
+    if (!saved) return;
     setTitle("");
     setDetails("");
     setShowForm(false);
@@ -798,7 +810,7 @@ function ResultRow({ glyph, title, subtitle }: { glyph: string; title: string; s
   );
 }
 
-function AuditPage({ token, onError }: { token: string; onError: (value: string) => void }): JSX.Element {
+function AuditPage({ token, onError, onUnauthorized }: { token: string; onError: (value: string) => void; onUnauthorized: () => void }): JSX.Element {
   const [decision, setDecision] = useState("");
   const [action, setAction] = useState("");
   const [page, setPage] = useState<AuditPage | null>(null);
@@ -814,7 +826,8 @@ function AuditPage({ token, onError }: { token: string; onError: (value: string)
       const result = await api<AuditPage>(token, \`/api/v1/audit?\${params.toString()}\`);
       setPage(result);
     } catch (cause) {
-      onError(cause instanceof Error ? cause.message : "Falha ao consultar auditoria.");
+      if ((cause as APIError).status === 401) onUnauthorized();
+      else onError(cause instanceof Error ? cause.message : "Falha ao consultar auditoria.");
     } finally {
       setBusy(false);
     }
