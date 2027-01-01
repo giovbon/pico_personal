@@ -105,7 +105,7 @@ func runSecurity(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Master key ready: %s (key ID: %s). Back up this file securely; losing it makes encrypted records unrecoverable.\\n", *path, ring.KeyID())
+	fmt.Printf("Master key ready: %s (key ID: %s). Back up this file securely; losing it makes encrypted records unrecoverable.\n", *path, ring.KeyID())
 	return nil
 }
 
@@ -145,9 +145,12 @@ func printUsage() {
 Usage:
   pico-personal version
   pico-personal db migrate [--path PATH]
-  pico-personal db status  [--path PATH]\n  pico-personal security init-key [--path PATH] [--key-id ID]
+  pico-personal db status  [--path PATH]
+  pico-personal security init-key [--path PATH] [--key-id ID]
 
 Environment:
   PICO_PERSONAL_DB   SQLite database path
-  XDG_DATA_HOME      Base directory for application data\n  PICO_PERSONAL_KEY_FILE Master key file path (optional)\n  XDG_CONFIG_HOME    Base directory for configuration`)
+  XDG_DATA_HOME      Base directory for application data
+  PICO_PERSONAL_KEY_FILE Master key file path (optional)
+  XDG_CONFIG_HOME    Base directory for configuration`)
 }
