@@ -105,6 +105,9 @@ func TestLoadOrCreatePersistsKeyWithRestrictedPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadOrCreate() second call error = %v", err)
 	}
+	if _, err := LoadOrCreate(path, "different-key-id"); err == nil {
+		t.Fatal("LoadOrCreate() accepted a different key ID for an existing key file")
+	}
 	aad := []byte("test-record")
 	sealed, err := first.Encrypt([]byte("persisted"), aad)
 	if err != nil {
@@ -133,5 +136,12 @@ func TestLoadOrCreateRejectsOverlyPermissiveKeyFile(t *testing.T) {
 	}
 	if _, err := LoadOrCreate(path, "local-v1"); err == nil {
 		t.Fatal("LoadOrCreate() accepted a key file readable by group/others")
+	}
+}
+
+func TestLoadOrCreateRejectsInvalidKeyID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "master.key")
+	if _, err := LoadOrCreate(path, "bad\\nkey"); err == nil {
+		t.Fatal("LoadOrCreate() accepted a key ID containing a newline")
 	}
 }
