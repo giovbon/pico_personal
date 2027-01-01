@@ -2,8 +2,7 @@ package capture
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
+	"strconv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -224,23 +223,32 @@ func (r *Recorder) RecordAfterTool(ctx context.Context, payload afterToolPayload
 	if payload.Duration < 0 {
 		startedAt = finishedAt
 	}
-	runID, err := randomID("run_")
+	if payload.Result != nil && payload.Result.Async {
+		// An async result is only the acknowledgement that work was queued.
+		// Keep the tool run open; a completion event can close it later.
+		finishedAt = time.Time{}
+	}
+	identity := strings.Join([]string{
+		conversationID, payload.Meta.SessionKey, payload.Meta.TurnID,
+		strconv.Itoa(payload.Meta.Iteration), payload.Meta.TracePath,
+		payload.Meta.Source, toolName, string(argsBytes),
+	}, "\x00")
+	runToken, err := r.keyring.Token("tool-run", identity)
 	if err != nil {
 		return err
 	}
-	eventID, err := randomID("evt_")
-	if err != nil {
-		return err
-	}
+	runID := "run_" + runToken
+	eventID := "evt_" + runToken
 	eventMetadata := map[string]any{
 		"tool": toolName, "status": status, "tool_run_id": runID,
 		"duration_ms": payload.Duration.Milliseconds(),
 	}
 	if _, err := r.db.InsertInteractionEvent(ctx, storage.InteractionInput{
 		ID: eventID, ConversationID: conversationID, TurnID: payload.Meta.TurnID,
+		IdempotencyKey: "tool-result:" + runToken,
 		EventType: "tool_result", Actor: "tool",
 		Content: "Tool " + toolName + " " + status,
-		Metadata: eventMetadata, CreatedAt: finishedAt,
+		Metadata: eventMetadata, CreatedAt: time.Now().UTC(),
 	}, r.keyring); err != nil {
 		return fmt.Errorf("record tool result event: %w", err)
 	}
@@ -358,10 +366,3 @@ func (r *Recorder) ensureConversation(
 	})
 }
 
-func randomID(prefix string) (string, error) {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", fmt.Errorf("generate record ID: %w", err)
-	}
-	return prefix + hex.EncodeToString(raw[:]), nil
-}
