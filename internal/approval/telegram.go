@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giovbon/pico_personal/internal/policy"
 	"github.com/giovbon/pico_personal/internal/security"
 	"github.com/giovbon/pico_personal/internal/storage"
 )
@@ -168,7 +169,7 @@ func (b *TelegramBot) dispatchPending(ctx context.Context, diagnostics *log.Logg
 }
 
 func (b *TelegramBot) buildApprovalMessage(request storage.ApprovalRequestRecord) (string, error) {
-	aad, err := security.AssociatedData("approval_request", request.ID)
+	aad, err := security.AssociatedData("approval_request", request.ID+":"+request.OperationDigest)
 	if err != nil {
 		return "", err
 	}
@@ -186,8 +187,9 @@ func (b *TelegramBot) buildApprovalMessage(request storage.ApprovalRequestRecord
 	if err := json.Unmarshal(operation, &preview); err != nil {
 		return "", fmt.Errorf("decode encrypted approval operation: %w", err)
 	}
-	if preview.Tool != request.Tool || preview.Action != request.Action {
-		return "", errors.New("encrypted operation does not match approval metadata")
+	if preview.Tool != request.Tool || preview.Action != request.Action ||
+		policy.ComputeOperationDigest(operation) != request.OperationDigest {
+		return "", errors.New("encrypted operation does not match its authenticated metadata or digest")
 	}
 
 	argumentsText := "{}"
@@ -264,7 +266,18 @@ func (b *TelegramBot) handleUpdate(ctx context.Context, update telegramUpdate, d
 		b.answerCallback(ctx, callback.ID, "Não foi possível registrar a decisão.", true)
 		return
 	}
-	decided, err := b.db.DecideApprovalRequest(ctx, requestID, status, "telegram_owner", auditID, time.Now().UTC())
+	decidedAt := time.Now().UTC()
+	decisionProof, err := b.keyring.Token(
+		"approval-decision:"+requestID,
+		approvalDecisionMaterial(status, "telegram_owner", decidedAt),
+	)
+	if err != nil {
+		b.answerCallback(ctx, callback.ID, "Não foi possível autenticar a decisão.", true)
+		return
+	}
+	decided, err := b.db.DecideApprovalRequest(
+		ctx, requestID, status, "telegram_owner", auditID, decisionProof, decidedAt,
+	)
 	if err != nil {
 		diagnostics.Printf("could not persist Telegram approval decision for %s", requestID)
 		b.answerCallback(ctx, callback.ID, "Erro ao registrar a decisão.", true)
