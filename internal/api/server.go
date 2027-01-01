@@ -12,6 +12,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -667,6 +668,9 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid multipart body or attachment exceeds 25 MiB")
 		return
 	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "multipart field 'file' is required")
@@ -716,10 +720,13 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, err)
 		return
 	}
+	mediaType, _, mediaErr := mime.ParseMediaType(header.Header.Get("Content-Type"))
+	if mediaErr != nil || mediaType == "" {
+		mediaType = http.DetectContentType(content)
+	}
 	record, err := s.attachments.Save(r.Context(), storage.AttachmentInput{
 		ID:id, DocumentID:documentID, FileName:header.Filename,
-		MediaType:header.Header.Get("Content-Type"), Content:content,
-		Classification:classification,
+		MediaType:mediaType, Content:content, Classification:classification,
 	}, s.keyring)
 	if err != nil {
 		writeStorageError(w, err)
@@ -748,8 +755,8 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "secret attachments are not available through the content API")
 		return
 	}
-	contentType := record.MediaType
-	if contentType == "" {
+	contentType, _, mediaErr := mime.ParseMediaType(record.MediaType)
+	if mediaErr != nil || contentType == "" {
 		contentType = "application/octet-stream"
 	}
 	disposition, err := mime.FormatMediaType("attachment", map[string]string{"filename":record.FileName})
@@ -875,7 +882,7 @@ func mapAttachment(record storage.AttachmentRecord) attachmentResponse {
 		ID:record.ID, DocumentID:record.DocumentID, FileName:record.FileName,
 		MediaType:record.MediaType, SizeBytes:record.SizeBytes, SHA256:record.SHA256,
 		Classification:record.Classification, CreatedAt:record.CreatedAt,
-		DownloadURL:"/api/v1/attachments/"+record.ID,
+		DownloadURL:"/api/v1/attachments/"+url.PathEscape(record.ID),
 	}
 }
 
