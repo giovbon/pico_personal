@@ -25,7 +25,6 @@ type Config struct {
 	APIListenAddress        string
 	APIToken                string
 	APITokenFile            string
-	APIAllowRemote          bool
 	TelegramApprovalBotToken string
 	TelegramOwnerID         string
 	ApprovalWait            time.Duration
@@ -49,12 +48,6 @@ func Load() (Config, error) {
 		TelegramOwnerID:          os.Getenv("PICO_PERSONAL_TELEGRAM_OWNER_ID"),
 		ApprovalWait:             90 * time.Second,
 		Logging:                  logging,
-	}
-	if raw := os.Getenv("PICO_PERSONAL_API_ALLOW_REMOTE"); raw != "" {
-		cfg.APIAllowRemote, err = strconv.ParseBool(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("parse PICO_PERSONAL_API_ALLOW_REMOTE: %w", err)
-		}
 	}
 	if raw := os.Getenv("PICO_PERSONAL_APPROVAL_WAIT"); raw != "" {
 		cfg.ApprovalWait, err = time.ParseDuration(raw)
