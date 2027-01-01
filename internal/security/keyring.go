@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,8 +21,9 @@ const keyFileHeader = "PICO-PERSONAL-MASTER-KEY-V1"
 // Keyring encrypts sensitive application payloads with AES-256-GCM.
 // The key itself is loaded from a file outside the SQLite database.
 type Keyring struct {
-	keyID string
-	aead  cipher.AEAD
+	keyID       string
+	aead        cipher.AEAD
+	identityKey []byte
 }
 
 // NewKeyring creates an in-memory keyring from a 32-byte master key.
@@ -42,7 +44,13 @@ func NewKeyring(keyID string, masterKey []byte) (*Keyring, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create AES-GCM: %w", err)
 	}
-	return &Keyring{keyID: keyID, aead: aead}, nil
+	// Domain-separate the pseudonymous identifier key from the AES key.
+	// The same master key can therefore protect ciphertext and stable local
+	// identifiers without reusing raw key material for both purposes.
+	deriver := hmac.New(sha256.New, masterKey)
+	_, _ = deriver.Write([]byte("pico-personal:identity-hmac:v1"))
+	identityKey := deriver.Sum(nil)
+	return &Keyring{keyID: keyID, aead: aead, identityKey: identityKey}, nil
 }
 
 // KeyID returns the identifier that must be stored beside the ciphertext.
@@ -51,6 +59,23 @@ func (k *Keyring) KeyID() string {
 		return ""
 	}
 	return k.keyID
+}
+
+// Token returns a stable, keyed pseudonym for an external identifier. The
+// domain string prevents the same input from correlating across resource types.
+func (k *Keyring) Token(domain, value string) (string, error) {
+	if k == nil || len(k.identityKey) == 0 {
+		return "", errors.New("identity key is not initialized")
+	}
+	domain = strings.TrimSpace(domain)
+	if domain == "" || value == "" {
+		return "", errors.New("token domain and value are required")
+	}
+	mac := hmac.New(sha256.New, k.identityKey)
+	_, _ = mac.Write([]byte(domain))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(value))
+	return k.keyID + "." + hex.EncodeToString(mac.Sum(nil)), nil
 }
 
 // Encrypt seals plaintext with a fresh random nonce and caller-supplied AAD.
