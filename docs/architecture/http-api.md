@@ -37,7 +37,7 @@ The bearer token authenticates the owner as the `admin` principal. Principal, is
 
 ## Endpoints
 
-All endpoints require `Authorization: Bearer <token>`.
+The browser shell at `/` and its static assets are served without a token so the owner can reach the login screen. It contains no private data. All API endpoints under `/api/v1/` require `Authorization: Bearer <token>`; the web console keeps that bearer token in memory only and does not persist it in browser storage.
 
 | Method | Path | Behavior |
 |---|---|---|
