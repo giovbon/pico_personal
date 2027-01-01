@@ -309,8 +309,8 @@ func validateCredentialProvider(provider string) error {
 		return errors.New("credential provider must contain 1 to 63 characters")
 	}
 	for i,r:=range provider {
-		valid:=(r>='a'&&r<='z') || r=='_' || r=='-' || (i>0 && r>='0'&&r<='9')
-		if !valid {
+		valid:=(r>='a'&&r<='z') || r=='_' || r=='-' || (r>='0'&&r<='9')
+		if !valid || (i==0 && r=='-') {
 			return errors.New("credential provider must use lowercase ASCII letters, digits, hyphens and underscores")
 		}
 	}
