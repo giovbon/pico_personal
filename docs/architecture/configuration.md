@@ -48,4 +48,4 @@ PICO_PERSONAL_LOG_FORMAT=json PICO_PERSONAL_LOG_LEVEL=debug \
 
 Log messages should contain operational metadata only. Do not add bearer tokens, bot tokens, master keys, document contents, attachment contents, tool arguments, or decrypted sensitive values to log attributes. Policy and approval audit records are separate from application logs and use their own redaction rules.
 
-Invalid boolean, duration, log-level or log-format values are rejected at startup rather than silently replaced.
+Invalid duration, key ID, log-level or log-format values are rejected at startup rather than silently replaced.
