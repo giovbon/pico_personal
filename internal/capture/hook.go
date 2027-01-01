@@ -75,6 +75,14 @@ func ServeProcessHook(ctx context.Context, recorder *Recorder, input io.Reader, 
 			if err := recorder.RecordRuntimeEvent(ctx, event); err != nil {
 				logWriter.Printf("persist runtime event %q: %v", event.Kind, err)
 			}
+		case "hook.before_tool":
+			// InterceptTool enables both before and after callbacks in PicoClaw.
+			// This observer never modifies or approves tool calls.
+			if request.ID != 0 {
+				if err := writeRPCResult(writer, request.ID, map[string]any{"action": "continue"}); err != nil {
+					return err
+				}
+			}
 		case "hook.after_tool":
 			var payload afterToolPayload
 			if err := json.Unmarshal(request.Params, &payload); err != nil {
