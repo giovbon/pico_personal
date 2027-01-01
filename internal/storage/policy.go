@@ -71,9 +71,9 @@ func (db *DB) SaveAccessPolicy(ctx context.Context, rule AccessPolicyRecord) err
 	if rule.ConditionsJSON == "" {
 		rule.ConditionsJSON = "{}"
 	}
-	var conditionValue any
-	if err := json.Unmarshal([]byte(rule.ConditionsJSON), &conditionValue); err != nil {
-		return fmt.Errorf("invalid policy conditions JSON: %w", err)
+	var conditionValue map[string]any
+	if err := json.Unmarshal([]byte(rule.ConditionsJSON), &conditionValue); err != nil || conditionValue == nil {
+		return errors.New("policy conditions must be a JSON object")
 	}
 	if rule.ExpiresAt != nil && rule.ExpiresAt.IsZero() {
 		return errors.New("policy expiry cannot be zero")
