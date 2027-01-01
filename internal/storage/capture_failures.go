@@ -177,12 +177,12 @@ func (db *DB) ClaimDueCaptureFailures(ctx context.Context, now time.Time, lease 
 			_ = db.FinishCaptureFailure(ctx,item.id,false,"payload_unavailable",now,1)
 			continue
 		}
-		createdAt, err := parseStoredTime(item.createdAt)
+		createdAt, err := parseCaptureFailureTime(item.createdAt)
 		if err != nil {
 			_ = db.FinishCaptureFailure(ctx,item.id,false,"metadata_unavailable",now,1)
 			continue
 		}
-		nextAttempt, err := parseStoredTime(item.nextAttempt)
+		nextAttempt, err := parseCaptureFailureTime(item.nextAttempt)
 		if err != nil {
 			_ = db.FinishCaptureFailure(ctx,item.id,false,"metadata_unavailable",now,1)
 			continue
@@ -282,12 +282,20 @@ func (db *DB) CaptureHealth(ctx context.Context) (CaptureHealth,error) {
 		return CaptureHealth{},fmt.Errorf("read capture health timestamps: %w",err)
 	}
 	if oldest.Valid{
-		value,err:=parseStoredTime(oldest.String);if err!=nil{return CaptureHealth{},fmt.Errorf("parse oldest capture failure time: %w",err)}
+		value,err:=parseCaptureFailureTime(oldest.String);if err!=nil{return CaptureHealth{},fmt.Errorf("parse oldest capture failure time: %w",err)}
 		result.OldestPendingAt=&value
 	}
 	if latest.Valid{
-		value,err:=parseStoredTime(latest.String);if err!=nil{return CaptureHealth{},fmt.Errorf("parse latest capture failure time: %w",err)}
+		value,err:=parseCaptureFailureTime(latest.String);if err!=nil{return CaptureHealth{},fmt.Errorf("parse latest capture failure time: %w",err)}
 		result.LastFailureAt=&value
 	}
 	return result,nil
+}
+
+func parseCaptureFailureTime(value string) (time.Time, error) {
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return parsed.UTC(), nil
 }
