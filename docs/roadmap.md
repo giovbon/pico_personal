@@ -28,18 +28,18 @@
 
 ## Milestone 3 — Memory and search
 
-- [ ] Implement memory lifecycle and provenance.
-- [ ] Implement FTS5 search.
+- [x] Implement pending/confirmed/discarded/superseded memory lifecycle with provenance and validity periods.
+- [x] Implement FTS5 search for current and as-of normal memories.
 - [ ] Integrate local embedding generation.
 - [ ] Benchmark FP16 versus FP32 and compare retrieval quality.
-- [ ] Implement hybrid ranking and temporal filtering.
+- [ ] Implement hybrid ranking and extend temporal retrieval to policy-scoped context assembly.
 - [ ] Implement bounded context assembly and per-turn reuse.
-- [ ] Add pending-memory review.
+- [x] Add pending-memory review API; owner-facing review UI remains in Milestone 5.
 
 ## Milestone 4 — Privacy and tools
 
 - [x] Implement the local AES-256-GCM keyring and master-key initialization.
-- [ ] Integrate authenticated encryption into sensitive/secret persistence services.
+- [ ] Extend authenticated-encryption persistence services to documents, tasks and attachment metadata.
 - [ ] Implement Policy Engine and scoped approval grants.
 - [ ] Add Telegram approval flow with operation digest and expiry.
 - [ ] Add credential reference/injection boundary.
