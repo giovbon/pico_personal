@@ -1,0 +1,292 @@
+package capture
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/giovbon/pico_personal/internal/security"
+	"github.com/giovbon/pico_personal/internal/storage"
+)
+
+func newTestRecorder(t *testing.T) (*Recorder, *storage.DB, *security.Keyring, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "capture.db")
+	db, err := storage.Open(context.Background(), path)
+	if err != nil {
+		t.Fatalf("storage.Open() error = %v", err)
+	}
+	if err := db.Migrate(context.Background()); err != nil {
+		_ = db.Close()
+		t.Fatalf("db.Migrate() error = %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	keyring, err := security.NewKeyring("test-v1", bytes.Repeat([]byte{0x5a}, 32))
+	if err != nil {
+		t.Fatalf("security.NewKeyring() error = %v", err)
+	}
+	recorder, err := NewRecorder(db, keyring)
+	if err != nil {
+		t.Fatalf("NewRecorder() error = %v", err)
+	}
+	return recorder, db, keyring, path
+}
+
+func openReadDB(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func testScope() EventScope {
+	return EventScope{
+		SessionKey: "telegram:bot:direct:987654",
+		Channel:    "telegram",
+		Account:    "bot",
+		ChatID:     "987654",
+		AgentID:    "main",
+		TurnID:     "turn-test-1",
+	}
+}
+
+func TestRecordRuntimeEventCapturesTurnBoundariesOnly(t *testing.T) {
+	recorder, _, _, path := newTestRecorder(t)
+	db := openReadDB(t, path)
+	ctx := context.Background()
+	scope := testScope()
+	now := time.Now().UTC()
+
+	events := []RuntimeEvent{
+		{
+			ID: "start-1", Kind: "agent.turn.start", Time: now, Scope: scope,
+			Payload: json.RawMessage("{\"UserMessage\":\"The server runs Debian ARM64\",\"MediaCount\":0}"),
+		},
+		{
+			ID: "llm-request-1", Kind: "agent.llm.request", Time: now.Add(time.Millisecond), Scope: scope,
+			Payload: json.RawMessage("{\"Model\":\"test-model\",\"MessagesCount\":7}"),
+		},
+		{
+			ID: "llm-response-1", Kind: "agent.llm.response", Time: now.Add(2 * time.Millisecond), Scope: scope,
+			Payload: json.RawMessage("{\"ContentLen\":30,\"ToolCalls\":0}"),
+		},
+		{
+			ID: "end-1", Kind: "agent.turn.end", Time: now.Add(time.Second), Scope: scope,
+			Payload: json.RawMessage("{\"Status\":\"completed\",\"Iterations\":3,\"Duration\":1000000000,\"FinalContent\":\"Confirmed: Debian ARM64.\"}"),
+		},
+	}
+	for _, event := range events {
+		if err := recorder.RecordRuntimeEvent(ctx, event); err != nil {
+			t.Fatalf("RecordRuntimeEvent(%s) error = %v", event.Kind, err)
+		}
+	}
+
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM interaction_events").Scan(&count); err != nil {
+		t.Fatalf("count interaction events: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("interaction event count = %d, want 2 (turn start/end only)", count)
+	}
+
+	var userMessage, assistantMessage string
+	if err := db.QueryRowContext(ctx, "SELECT content FROM interaction_events WHERE event_type = 'user_message'").Scan(&userMessage); err != nil {
+		t.Fatalf("read user message: %v", err)
+	}
+	if !strings.Contains(userMessage, "Debian ARM64") {
+		t.Fatalf("user message = %q", userMessage)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT content FROM interaction_events WHERE event_type = 'assistant_message'").Scan(&assistantMessage); err != nil {
+		t.Fatalf("read assistant message: %v", err)
+	}
+	if assistantMessage != "Confirmed: Debian ARM64." {
+		t.Fatalf("assistant message = %q", assistantMessage)
+	}
+}
+
+func TestRecordRuntimeEventEncryptsSensitiveTurnContent(t *testing.T) {
+	recorder, _, _, path := newTestRecorder(t)
+	db := openReadDB(t, path)
+	event := RuntimeEvent{
+		ID: "sensitive-start", Kind: "agent.turn.start", Time: time.Now().UTC(), Scope: testScope(),
+		Payload: json.RawMessage("{\"UserMessage\":\"Contact pessoa@example.com about the report\",\"MediaCount\":0}"),
+	}
+	if err := recorder.RecordRuntimeEvent(context.Background(), event); err != nil {
+		t.Fatalf("RecordRuntimeEvent() error = %v", err)
+	}
+
+	var content string
+	var sealed []byte
+	var keyID string
+	if err := db.QueryRowContext(context.Background(),
+		"SELECT content, sealed_payload, encryption_key_id FROM interaction_events WHERE id = 'evt_sensitive-start'",
+	).Scan(&content, &sealed, &keyID); err != nil {
+		t.Fatalf("read sensitive event: %v", err)
+	}
+	if content != "" || len(sealed) == 0 || keyID != "test-v1" {
+		t.Fatalf("sensitive event plaintext=%q sealed=%d key=%q", content, len(sealed), keyID)
+	}
+}
+
+func TestRecordAfterToolEncryptsSensitiveArgumentsAndResultIdempotently(t *testing.T) {
+	recorder, _, keyring, path := newTestRecorder(t)
+	db := openReadDB(t, path)
+	ctx := context.Background()
+	payload := afterToolPayload{
+		Meta: hookMeta{
+			AgentID: "main", TurnID: "turn-tool-1",
+			SessionKey: "telegram:bot:direct:987654", Iteration: 2,
+			TracePath: "main/turn-1/tool-call-1",
+		},
+		Context: &hookContext{Inbound: &hookInbound{
+			Channel: "telegram", Account: "bot", ChatID: "987654",
+		}},
+		Tool: "gmail_send",
+		Arguments: map[string]any{
+			"to": "pessoa@example.com",
+			"api_key": "private-token-123456789",
+		},
+		Result: &hookToolResult{
+			ForLLM: "Message sent to pessoa@example.com",
+			ForUser: "Message sent",
+		},
+		Duration: 250 * time.Millisecond,
+	}
+
+	if err := recorder.RecordAfterTool(ctx, payload); err != nil {
+		t.Fatalf("RecordAfterTool() first call error = %v", err)
+	}
+	if err := recorder.RecordAfterTool(ctx, payload); err != nil {
+		t.Fatalf("RecordAfterTool() duplicate call error = %v", err)
+	}
+
+	var count int
+	if err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM tool_runs WHERE tool_name = 'gmail_send'",
+	).Scan(&count); err != nil {
+		t.Fatalf("count tool runs: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("tool run count = %d, want 1", count)
+	}
+
+	var runID string
+	var arguments, result sql.NullString
+	var sealed []byte
+	var keyID string
+	if err := db.QueryRowContext(ctx,
+		"SELECT id, arguments_json, result_text, sealed_payload, encryption_key_id FROM tool_runs WHERE tool_name = 'gmail_send'",
+	).Scan(&runID, &arguments, &result, &sealed, &keyID); err != nil {
+		t.Fatalf("read sensitive tool run: %v", err)
+	}
+	if arguments.Valid || result.Valid || len(sealed) == 0 || keyID != "test-v1" {
+		t.Fatalf("sensitive tool plaintext args=%v result=%v sealed=%d key=%q", arguments.Valid, result.Valid, len(sealed), keyID)
+	}
+	aad, err := security.AssociatedData("tool_runs", runID)
+	if err != nil {
+		t.Fatalf("AssociatedData() error = %v", err)
+	}
+	plaintext, err := keyring.Decrypt(keyID, sealed, aad)
+	if err != nil {
+		t.Fatalf("Decrypt() sensitive tool run error = %v", err)
+	}
+	if !strings.Contains(string(plaintext), "pessoa@example.com") {
+		t.Fatal("decrypted tool run does not contain the original e-mail")
+	}
+	if strings.Contains(string(plaintext), "private-token-123456789") {
+		t.Fatal("decrypted tool run unexpectedly contains the redacted API key")
+	}
+
+	if err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM tool_runs_fts WHERE tool_runs_fts MATCH 'pessoa@example.com'",
+	).Scan(&count); err != nil {
+		t.Fatalf("query sensitive tool FTS: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("sensitive tool FTS matches = %d, want 0", count)
+	}
+}
+
+func TestRecordAfterToolKeepsAsyncRunOpen(t *testing.T) {
+	recorder, _, _, path := newTestRecorder(t)
+	db := openReadDB(t, path)
+	payload := afterToolPayload{
+		Meta: hookMeta{TurnID: "turn-async", SessionKey: "session-async", Iteration: 1},
+		Context: &hookContext{Inbound: &hookInbound{
+			Channel: "telegram", Account: "bot", ChatID: "123",
+		}},
+		Tool: "background_job",
+		Arguments: map[string]any{"job": "index"},
+		Result: &hookToolResult{ForLLM: "Job queued", Async: true},
+		Duration: 15 * time.Millisecond,
+	}
+	if err := recorder.RecordAfterTool(context.Background(), payload); err != nil {
+		t.Fatalf("RecordAfterTool() error = %v", err)
+	}
+
+	var status string
+	var finishedAt sql.NullString
+	if err := db.QueryRowContext(context.Background(),
+		"SELECT status, finished_at FROM tool_runs WHERE tool_name = 'background_job'",
+	).Scan(&status, &finishedAt); err != nil {
+		t.Fatalf("read asynchronous tool run: %v", err)
+	}
+	if status != "running" || finishedAt.Valid {
+		t.Fatalf("async run status=%q finished_at=%v, want running and NULL", status, finishedAt.Valid)
+	}
+}
+
+func TestServeProcessHookRespondsToPicoClawCalls(t *testing.T) {
+	recorder, _, _, path := newTestRecorder(t)
+	db := openReadDB(t, path)
+	input := strings.Join([]string{
+		"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hook.hello\",\"params\":{\"name\":\"pico-personal\",\"version\":1,\"modes\":[\"observe\",\"tool\"]}}",
+		"{\"jsonrpc\":\"2.0\",\"method\":\"hook.runtime_event\",\"params\":{\"id\":\"hook-start\",\"kind\":\"agent.turn.start\",\"time\":\"2027-01-01T10:00:00Z\",\"scope\":{\"session_key\":\"session-hook\",\"channel\":\"telegram\",\"chat_id\":\"345\",\"turn_id\":\"turn-hook\"},\"payload\":{\"UserMessage\":\"hello\",\"MediaCount\":0}}}",
+		"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"hook.before_tool\",\"params\":{\"tool\":\"gcal\",\"arguments\":{}}}",
+		"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"hook.after_tool\",\"params\":{\"Meta\":{\"SessionKey\":\"session-hook\",\"TurnID\":\"turn-hook\",\"Iteration\":1},\"Context\":{\"Inbound\":{\"Channel\":\"telegram\",\"ChatID\":\"345\"}},\"Tool\":\"gcal\",\"Arguments\":{\"query\":\"tomorrow\"},\"Result\":{\"for_llm\":\"No events found\",\"for_user\":\"No events found\",\"is_error\":false,\"async\":false},\"Duration\":1000000}}",
+	}, "\n") + "\n"
+
+	var output bytes.Buffer
+	var diagnostics bytes.Buffer
+	if err := ServeProcessHook(context.Background(), recorder, strings.NewReader(input), &output, &diagnostics); err != nil {
+		t.Fatalf("ServeProcessHook() error = %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("JSON-RPC response count = %d, want 3; output=%q", len(lines), output.String())
+	}
+	for i, line := range lines {
+		var response struct {
+			ID     uint64
+			Result struct {
+				Action string
+			}
+		}
+		if err := json.Unmarshal([]byte(line), &response); err != nil {
+			t.Fatalf("decode response %d: %v", i, err)
+		}
+		if response.ID != uint64(i+1) {
+			t.Fatalf("response %d ID = %d, want %d", i, response.ID, i+1)
+		}
+		if i > 0 && response.Result.Action != "continue" {
+			t.Fatalf("response %d action = %q, want continue", i, response.Result.Action)
+		}
+	}
+	var events int
+	if err := db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM interaction_events").Scan(&events); err != nil {
+		t.Fatalf("count captured events: %v", err)
+	}
+	if events != 2 {
+		t.Fatalf("captured interaction events = %d, want turn-start and tool-result", events)
+	}
+}
