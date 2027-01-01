@@ -266,17 +266,22 @@ func (b *TelegramBot) handleUpdate(ctx context.Context, update telegramUpdate, d
 		b.answerCallback(ctx, callback.ID, "Não foi possível registrar a decisão.", true)
 		return
 	}
+	request, err := b.db.GetApprovalRequest(ctx, requestID)
+	if err != nil || request.Status != "pending" {
+		b.answerCallback(ctx, callback.ID, "Solicitação expirada ou já processada.", true)
+		return
+	}
 	decidedAt := time.Now().UTC()
 	decisionProof, err := b.keyring.Token(
 		"approval-decision:"+requestID,
-		approvalDecisionMaterial(status, "telegram_owner", decidedAt),
+		approvalDecisionMaterial(status, "telegram_owner", request.OperationDigest, decidedAt),
 	)
 	if err != nil {
 		b.answerCallback(ctx, callback.ID, "Não foi possível autenticar a decisão.", true)
 		return
 	}
 	decided, err := b.db.DecideApprovalRequest(
-		ctx, requestID, status, "telegram_owner", auditID, decisionProof, decidedAt,
+		ctx, requestID, status, "telegram_owner", auditID, decisionProof, request.OperationDigest, decidedAt,
 	)
 	if err != nil {
 		diagnostics.Printf("could not persist Telegram approval decision for %s", requestID)
