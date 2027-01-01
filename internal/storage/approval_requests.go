@@ -81,8 +81,8 @@ func (db *DB) CreateApprovalRequest(ctx context.Context, request ApprovalRequest
 		nullableString(request.Destination), nullableString(request.Purpose),
 		nullableString(request.Tool), request.OperationDigest, request.ConversationID,
 		nullableString(request.TurnID), request.SealedOperation, request.EncryptionKeyID,
-		request.CreatedAt.UTC().Format(time.RFC3339Nano),
-		request.ExpiresAt.UTC().Format(time.RFC3339Nano),
+		request.CreatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"),
+		request.ExpiresAt.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"),
 	)
 	if err != nil {
 		return fmt.Errorf("create approval request: %w", err)
@@ -183,7 +183,7 @@ func (db *DB) ListApprovalRequestsForNotification(
 			AND telegram_message_id IS NULL
 			AND (notification_attempted_at IS NULL OR notification_attempted_at <= ?)
 		ORDER BY created_at ASC LIMIT ?
-	`, at.UTC().Format(time.RFC3339Nano), retryBefore, limit)
+	`, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), retryBefore, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list pending approval notifications: %w", err)
 	}
@@ -249,8 +249,8 @@ func (db *DB) MarkApprovalNotificationAttempt(
 			telegram_message_id = COALESCE(?, telegram_message_id)
 		WHERE id = ? AND status = 'pending' AND expires_at > ?
 			AND telegram_message_id IS NULL
-	`, at.UTC().Format(time.RFC3339Nano), nullableInt64(messageID), id,
-		at.UTC().Format(time.RFC3339Nano))
+	`, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), nullableInt64(messageID), id,
+		at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"))
 	if err != nil {
 		return false, fmt.Errorf("record approval notification attempt: %w", err)
 	}
@@ -288,7 +288,7 @@ func (db *DB) DecideApprovalRequest(
 	err = tx.QueryRowContext(ctx, `
 		SELECT operation_digest FROM approval_requests
 		WHERE id = ? AND status = 'pending' AND expires_at > ?
-	`, id, at.UTC().Format(time.RFC3339Nano)).Scan(&digest)
+	`, id, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00")).Scan(&digest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -299,8 +299,8 @@ func (db *DB) DecideApprovalRequest(
 		UPDATE approval_requests
 		SET status = ?, decided_at = ?, decided_by = ?
 		WHERE id = ? AND status = 'pending' AND expires_at > ?
-	`, status, at.UTC().Format(time.RFC3339Nano), decidedBy, id,
-		at.UTC().Format(time.RFC3339Nano))
+	`, status, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), decidedBy, id,
+		at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"))
 	if err != nil {
 		return false, fmt.Errorf("update approval request decision: %w", err)
 	}
@@ -325,7 +325,7 @@ func (db *DB) DecideApprovalRequest(
 		) VALUES (?, 'admin', 'telegram_approval_decision', 'approval_request', ?, ?, ?, ?, ?)
 	`, auditID, auditDecision, reason, digest,
 		`{"channel":"telegram","scope":"one_operation"}`,
-		at.UTC().Format(time.RFC3339Nano))
+		at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"))
 	if err != nil {
 		return false, fmt.Errorf("audit Telegram approval decision: %w", err)
 	}
@@ -350,7 +350,7 @@ func (db *DB) ExpireApprovalRequest(ctx context.Context, id, auditID string, at 
 	err = tx.QueryRowContext(ctx, `
 		SELECT operation_digest FROM approval_requests
 		WHERE id = ? AND status = 'pending' AND expires_at <= ?
-	`, id, at.UTC().Format(time.RFC3339Nano)).Scan(&digest)
+	`, id, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00")).Scan(&digest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -361,7 +361,7 @@ func (db *DB) ExpireApprovalRequest(ctx context.Context, id, auditID string, at 
 		UPDATE approval_requests
 		SET status = 'expired', decided_at = ?, decided_by = 'system'
 		WHERE id = ? AND status = 'pending' AND expires_at <= ?
-	`, at.UTC().Format(time.RFC3339Nano), id, at.UTC().Format(time.RFC3339Nano))
+	`, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), id, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"))
 	if err != nil {
 		return false, fmt.Errorf("expire approval request: %w", err)
 	}
@@ -379,7 +379,7 @@ func (db *DB) ExpireApprovalRequest(ctx context.Context, id, auditID string, at 
 		) VALUES (?, 'system', 'telegram_approval_expired', 'approval_request', 'failure',
 			'owner approval was not received before expiry', ?,
 			'{"channel":"telegram","scope":"one_operation"}', ?)
-	`, auditID, digest, at.UTC().Format(time.RFC3339Nano))
+	`, auditID, digest, at.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"))
 	if err != nil {
 		return false, fmt.Errorf("audit Telegram approval expiry: %w", err)
 	}
