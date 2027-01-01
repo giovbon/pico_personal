@@ -127,7 +127,9 @@ func ServeProcessHookWithPolicy(
 		case "hook.after_tool":
 			var payload afterToolPayload
 			if err := json.Unmarshal(request.Params, &payload); err != nil {
-				if err := writeRPCError(writer, request.ID, -32602, "invalid after_tool payload: "+err.Error()); err != nil {
+				if err := writeRPCResult(writer, request.ID, withheldToolResult(
+					"Invalid tool output was withheld because its disclosure could not be verified.", false,
+				)); err != nil {
 					return err
 				}
 				continue
@@ -145,9 +147,9 @@ func ServeProcessHookWithPolicy(
 				disclosure, err := recorder.EvaluateAfterTool(ctx, engine, payload)
 				if err != nil {
 					logWriter.Printf("tool-result disclosure policy failed for %q: withheld", payload.Tool)
-					result = withheldToolResult("Tool output was withheld because its disclosure policy could not be verified.")
+					result = withheldToolResult("Tool output was withheld because its disclosure policy could not be verified.", payload.Result != nil && payload.Result.Async)
 				} else if disclosure.Action == "modify" {
-					result = withheldToolResult(disclosure.Reason)
+					result = withheldToolResult(disclosure.Reason, payload.Result != nil && payload.Result.Async)
 				}
 			}
 			if err := writeRPCResult(writer, request.ID, result); err != nil {
@@ -202,7 +204,7 @@ func writeRPCMessage(writer *bufio.Writer, response rpcResponse) error {
 }
 
 
-func withheldToolResult(reason string) map[string]any {
+func withheldToolResult(reason string, async bool) map[string]any {
 	const placeholder = "Tool output was withheld by PicoPersonal policy. Owner approval is required before this data can be disclosed to the model."
 	return map[string]any{
 		"action": "modify",
@@ -213,7 +215,7 @@ func withheldToolResult(reason string) map[string]any {
 				"for_user":          "",
 				"silent":            true,
 				"is_error":          false,
-				"async":             false,
+				"async":             async,
 				"media":             []string{},
 				"artifact_tags":     []string{},
 				"response_handled":  false,
