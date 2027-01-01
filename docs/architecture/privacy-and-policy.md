@@ -99,3 +99,14 @@ Tool arguments and results must pass through redaction before being written to g
 ## Operational limitations
 
 A self-hosted database does not protect data from host root access, compromised backups, malicious plugins or a compromised application process. Network exposure requires authenticated web access, TLS through a trusted reverse proxy or tunnel, and restricted administrative endpoints.
+
+
+## MCP credential storage and injection
+
+MCP credentials are not memory records and are never inserted into model-visible tool arguments. The local CLI writes them to a dedicated credential_values table encrypted with the AES-256-GCM keyring; credential_refs contains only the provider alias and environment variable name. Credential-management values are never exposed through the HTTP API.
+
+A stdio MCP server should be configured to launch through pico-personal credentials exec-mcp. The wrapper resolves only the references for that server alias and places the decrypted values in the child process environment. The default child environment is filtered to a small OS baseline; other parent variables require explicit --pass-env or the broader, discouraged --inherit-env opt-in.
+
+Do not inject a secret in the PicoClaw before_tool hook. The runtime executes the before-tool interception before the approval stage, so a modified call would carry the secret into the approval path. The credential wrapper leaves tool arguments unchanged and supplies the secret only to the matching MCP process after PicoClaw's normal approval flow.
+
+The configured MCP executable must be trusted: it can read its own environment and runs as the same OS user as PicoPersonal/PicoClaw. The wrapper narrows accidental environment inheritance; it is not a process sandbox and does not restrict filesystem or network access.
