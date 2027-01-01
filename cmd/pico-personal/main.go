@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -205,7 +204,7 @@ func runAPI(ctx context.Context, args []string) error {
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
 	keyID := flags.String("key-id", "local-v1", "master key identifier")
 	tokenPath := flags.String("token-file", defaultAPITokenPath(), "owner-only API bearer token file")
-	allowRemote := flags.Bool("allow-remote", defaultAPIAllowRemote(), "allow a non-loopback listener; place it behind TLS and a trusted proxy")
+	allowRemote := flags.Bool("allow-remote", false, "allow a non-loopback listener; place it behind TLS and a trusted proxy")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
