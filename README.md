@@ -26,9 +26,10 @@ The storage layer now also provides:
 - SHA-256 and size verification when attachment content is read;
 - encryption of sensitive/secret document and task payloads, attachment binaries and attachment metadata;
 - privacy-aware FTS5 search across normal documents, tasks and attachment names/media types;
-- omission of encrypted personal content from plaintext FTS indexes.
+- omission of encrypted personal content from plaintext FTS indexes;
+- versioned ZIP import/export for Markdown documents and attachments, with checksum validation and explicit sensitive-data opt-in (secret records are excluded).
 
-The web UI and HTTP API, local embedding generation, hybrid search/context assembly, import/export, backup/restore controls and live Telegram test remain unfinished. The current FTS search is lexical, not semantic.
+The web UI and HTTP API, local embedding generation, hybrid search/context assembly, backup/restore controls and live Telegram test remain unfinished. The current FTS search is lexical, not semantic.
 
 ## Architecture at a glance
 
