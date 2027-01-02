@@ -341,6 +341,11 @@ func TestDocumentsTasksAndPolicyProtectedSecretRecords(t *testing.T) {
 	if secretRead.Code != http.StatusForbidden {
 		t.Fatalf("secret read status = %d, want 403", secretRead.Code)
 	}
+	secretUpdate := apiRequest(handler, http.MethodPut, "/api/v1/documents/secret-document",
+		strings.NewReader(`{"title":"Vault changed","content":"new secret value"}`), true)
+	if secretUpdate.Code != http.StatusForbidden {
+		t.Fatalf("secret update status = %d, want 403", secretUpdate.Code)
+	}
 	list := apiRequest(handler, http.MethodGet, "/api/v1/documents", nil, true)
 	if list.Code != http.StatusOK {
 		t.Fatalf("list documents status = %d, body = %s", list.Code, list.Body.String())
@@ -381,6 +386,9 @@ func TestSensitiveContentCanBeReadLocallyButIsEncryptedAtRest(t *testing.T) {
 	readUpdated := apiRequest(handler, http.MethodGet, "/api/v1/documents/"+record.ID, nil, true)
 	if readUpdated.Code != http.StatusOK || !strings.Contains(readUpdated.Body.String(), "updated private text") {
 		t.Fatalf("updated sensitive document read status = %d, body = %s", readUpdated.Code, readUpdated.Body.String())
+	}
+	if _, err := db.GetDocument(context.Background(), record.ID, nil); err == nil {
+		t.Fatal("updated sensitive document became readable without the keyring")
 	}
 }
 
