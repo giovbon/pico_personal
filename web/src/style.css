@@ -290,3 +290,40 @@ textarea { resize: vertical; line-height: 1.6; }
   .memory-review-actions { flex-direction: column-reverse; }
   .memory-review-actions .button { width: 100%; }
 }
+
+
+.document-row-button {
+  width: 100%;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.document-row-button:hover:not(:disabled) { background: rgba(231,166,108,.045); }
+.document-row-button:disabled { opacity: .55; cursor: wait; }
+.document-open-mark { color: #8b9bb0; font-size: 14px; opacity: .55; }
+.document-row-button:hover .document-open-mark { color: #e7b17f; opacity: 1; }
+.document-editor-heading { align-items: center; }
+.document-editor-form { margin-bottom: 0; }
+.document-editor-content {
+  min-height: 420px;
+  padding: 15px;
+  color: #d5deea;
+  font: 11px/1.75 ui-monospace, SFMono-Regular, Consolas, monospace;
+  tab-size: 2;
+}
+.document-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.document-editor-state { color: #7f90a5; font-size: 9px; }
+@media (max-width: 720px) {
+  .document-row-button time { display: none; }
+  .document-editor-content { min-height: 320px; }
+  .document-editor-footer { align-items: flex-start; flex-direction: column; }
+  .document-editor-footer .form-actions { width: 100%; }
+  .document-editor-footer .form-actions .button { flex: 1; }
+}
