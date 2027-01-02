@@ -42,6 +42,13 @@ The browser shell at `/` and its static assets are served without a token so the
 | Method | Path | Behavior |
 |---|---|---|
 | GET | `/api/v1/health` | Authenticated SQLite migration and capture-queue health status |
+| GET | `/api/v1/system` | Search preferences, model dimensions (0 if absent), logical database size and migration status |
+| PUT | `/api/v1/system/settings` | Replace both `search_limit` (1–100) and `hybrid_search` (boolean) |
+| POST | `/api/v1/system/check` | Return `ok` after SQLite quick and foreign key checks |
+| GET | `/api/v1/backups` | List permitted managed archives by name, size and modification time, newest first |
+| POST | `/api/v1/backups/{id}/verify` | Verify a local ZIP by managed filename and return summary metadata |
+| POST | `/api/v1/backups/preview` | Prepare a one-use confirmation with a generated destination |
+| POST | `/api/v1/backups/confirm` | Cancel or approve one pending creation or isolated restore |
 | GET | `/api/v1/documents` | Paginated documents; optional `folder`, `limit`, `offset` |
 | POST | `/api/v1/documents` | Create a Markdown document |
 | GET | `/api/v1/documents/{id}` | Read a document |
@@ -69,13 +76,19 @@ The interaction-history endpoint returns the captured message/event timeline in 
 
 To create a candidate, send JSON with nonempty `content` (up to 16,384 bytes), optional `topic` (up to 512 bytes), and explicit `classification` of `normal` or `sensitive`. A 201 response includes the generated `id`. Confirmation is a separate decision.
 
-Search also returns `memories` (id, optional topic and content) and `semantic_enabled` (whether the local model loaded). Each memory must pass the owner's local read policy. See [memory search](memory-search.md) for indexing and ranking details.
+Search also returns `memories` (id, optional topic and content) and `semantic_enabled` (true when hybrid ranking is enabled and the model is loaded). The saved per-category limit defaults to 20 and can be overridden with `limit` (1–100). Each memory must pass the owner's local read policy. See [memory search](memory-search.md) for indexing and ranking details.
 
 The pending-memory endpoints are owner-console review operations, not agent tools. The list first reads only each pending record's identifier and classification, checks `local_read` through the Policy Engine, and only then decrypts and returns an authorized `normal` or `sensitive` candidate. Secret memories are excluded from the list; confirm/discard re-read the classification from SQLite and evaluate `local_write` before changing state. Explicit deny policies still override the owner's default permission. A candidate that is no longer pending returns HTTP 409; successful decisions return 204 and retain the memory's provenance/state history.
 
 Document JSON fields: `title`, `folder`, `content`, optional `classification` (`normal` or `sensitive`). Task fields: `title`, `details`, `status`, optional RFC 3339 `due_at` and optional `classification`. Daily log entry fields: `id` and `content`; the same ID/date pair is idempotent.
 
 The audit endpoint accepts optional `principal`, `action`, `resource_type`, `decision` (`allow`, `deny`, `approval`, `success`, `failure`), RFC 3339 `since`/`until`, `limit` (1–100) and `offset`. The response contains only allowlisted detail fields. Raw `details_json`, conversation IDs and turn IDs are never returned; resource IDs and destinations are omitted unless the audit detail explicitly records a `normal` classification. Free-text reasons and destinations pass through secret/identifier redaction, oversized detail/text fields are omitted or replaced with a redaction marker, and only opaque identifier values are accepted in detail fields. Reading the audit endpoint is itself recorded as a policy decision, so administrative queries appear in the audit trail. Explicit policy denials on `audit_log`/`local_read` block the endpoint even for an authenticated owner.
+
+## Managed backup confirmations
+
+Send `{"operation":"create"}` or `{"operation":"restore","archive":"<listed filename>"}` to the preview endpoint. The response includes a ticket, operation, generated target and expiry. Restore also includes the source name and SHA-256 digest. A process holds up to 16 pending tickets for two minutes each. Restarting the API clears them.
+
+Send `{"ticket":"<ticket>","approve":true}` to confirm, or use `false` to cancel (204). Either choice consumes the ticket, including on execution failure. Expired or reused tickets return 410. Successful operations return 201 with the generated name, schema version, attachment count and payload size. A changed archive or failed recovery returns 422. Concurrent backup operations can return 409. See [local recovery](backup-restore.md#owner-console) for storage requirements.
 
 ## Privacy and policy
 
@@ -85,7 +98,7 @@ Each read/write is evaluated by the Policy Engine and audited without copying re
 - Sensitive attachment classification is inherited from a linked sensitive document; callers cannot downgrade it to normal.
 - Secret documents, tasks and attachments are excluded before collection reads and are not exposed by content routes. The API rejects creating secret-classified content.
 - FTS search intentionally searches normal data only. Optional semantic scoring is restricted to eligible memories.
-- The API has no permanent-delete route and does not expose archive import/export yet. Those operations remain unavailable over HTTP until the endpoint can obtain and consume the corresponding scoped approval.
+- Managed backups remain on the server. The API has no permanent-delete route, archive transfer or in-place restore.
 - High-impact actions must not be added as ordinary CRUD routes. They need the policy/approval integration first.
 
 The API is a local owner workspace boundary, not an agent tool gateway. PicoClaw must continue using the process-hook/policy boundary for tool execution and external-model disclosure.

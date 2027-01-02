@@ -58,14 +58,15 @@
 - [x] Add a loopback-first authenticated Go HTTP API for documents, tasks, search, daily logs and attachments; enforce owner policy and audit decisions.
 - [ ] Reuse appropriate PicoClaw launcher/backend capabilities.
 - [x] Build an initial Preact + TypeScript console with Vite (overview, documents, tasks, search and audit).
-- [ ] Add configuration and database administration views.
+- [x] Add [configuration and database administration views](architecture/web-console.md) for search preferences, SQLite size, migrations and integrity checks.
 - [x] Add a basic chronological interaction history view with policy-filtered messages and event summaries.
 - [x] Add basic existing-document editing in the owner console (title, folder and Markdown body, explicit save).
 - [x] Add owner-facing pending-memory review queue with policy-protected confirm/discard actions.
 - [x] Add initial lexical search view to the owner console.
 - [ ] Add search across permitted data and admin-only encrypted search.
 - [x] Add authenticated system-health status for SQLite migrations and capture retry queue, surfaced in the owner dashboard.
-- [ ] Add backup and restore controls, including integrity and recovery validation.
+- [x] Add [backup and restore controls](architecture/backup-restore.md#owner-console), including integrity and recovery validation.
+  - [x] Require a single-use owner confirmation for managed backup creation and recovery to a new directory.
   - [x] Create a private system-backup ZIP with a consistent SQLite snapshot and every referenced attachment blob.
   - [x] Add offline backup inspection, checksums, SQLite integrity and attachment-inventory verification.
   - [x] Restore the verified SQLite snapshot and all blobs to one new, empty application data directory after full pre-validation.

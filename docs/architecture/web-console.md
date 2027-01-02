@@ -12,7 +12,8 @@ Open `http://127.0.0.1:8787/`. The static shell is public so the browser can dis
 
 The browser keeps the bearer token in Preact component state only. It is not written to localStorage, sessionStorage, cookies, URLs or IndexedDB. Reloading the page or closing the tab discards the token; the owner enters it again from the local token file. The console uses same-origin API calls; CORS is not enabled.
 
-The first console increment includes:
+The console provides the following features.
+- **Sistema** with [search preferences](configuration.md#owner-search-preferences), logical SQLite size (excluding WAL and attachments), migration status, quick and foreign key checks, and [local backup and recovery](backup-restore.md#owner-console).
 - overview counts and recent activity;
 - system health, including SQLite schema version and aggregate capture retry state;
 - owner submission and pending-memory review for normal and sensitive candidates, with policy-protected confirm/discard actions;
@@ -22,7 +23,7 @@ The first console increment includes:
 - lexical search across documents, tasks and attachment metadata, plus [optional hybrid memory search](memory-search.md);
 - filtered audit history with the API's redacted response fields.
 
-The UI does not expose credential values, permanent deletion, sensitive exports or other high-impact operations. Those remain in the local CLI/policy-controlled paths.
+The owner must review and confirm each backup creation or restore. The UI displays metadata only. Credential values, permanent deletion and archive transfer remain outside the console.
 
 ## Development
 

@@ -49,6 +49,14 @@ func TestMemorySearchHonorsLocalPolicy(t *testing.T) {
 	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &got) != nil || !got.SemanticEnabled || len(got.Memories) != 1 || got.Memories[0].Content != "carro visible" || strings.Contains(r.Body.String(), "blocked") {
 		t.Fatalf("unexpected response %d %s", r.Code, r.Body.String())
 	}
+	if err := db.SetConsoleSettings(ctx, storage.ConsoleSettings{SearchLimit: 20, HybridSearch: false}); err != nil {
+		t.Fatal(err)
+	}
+	r = apiRequest(handler, http.MethodGet, path, nil, true)
+	got = searchResponse{}
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &got) != nil || got.SemanticEnabled || len(got.Memories) != 0 {
+		t.Fatalf("semantic search remained active: %d %s", r.Code, r.Body.String())
+	}
 }
 
 func TestOwnerCreatesPendingMemory(t *testing.T) {

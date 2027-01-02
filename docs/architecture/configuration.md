@@ -23,6 +23,12 @@ PicoPersonal reads runtime configuration from environment variables. Command-lin
 
 The API rejects non-loopback binding unless `--allow-remote` is also passed. An environment variable alone does not bypass the explicit command-line opt-in.
 
+## Owner search preferences
+
+**Sistema → Pesquisa no painel** saves the result limit per category (1–100, default 20) and the hybrid memory search preference (on by default) in SQLite. Migration 010 adds these settings to existing databases. Changes apply to the next owner search. An explicit API `limit` overrides the saved limit for one request. Semantic ranking requires a loaded local model. Turning it off keeps word search available and leaves the index intact.
+
+These preferences do not change PicoClaw context disclosure, model configuration, credentials or deployment settings.
+
 ## Agent memory context
 
 `PICO_PERSONAL_CONTEXT_TOKENS` accepts 0 to 8192 and defaults to 0 (disabled). Positive values require `PICO_PERSONAL_TELEGRAM_OWNER_ID` in the hook environment. Read the [setup and disclosure rules](memory-context.md) before enabling the LLM interceptors.

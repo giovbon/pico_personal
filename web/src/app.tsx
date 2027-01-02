@@ -1,7 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
 import type { JSX } from "preact";
+import { api, formatBytes, formatDate, type APIError } from "./api";
+import { SystemPage } from "./system";
 
-type Section = "overview" | "documents" | "memories" | "tasks" | "history" | "search" | "audit";
+type Section = "overview" | "documents" | "memories" | "tasks" | "history" | "search" | "audit" | "system";
 
 type Health = {
   status: string;
@@ -110,8 +112,6 @@ type SearchResult = {
   attachments: AttachmentRecord[];
 };
 
-type APIError = Error & { status?: number };
-
 const NAV_ITEMS: Array<{ id: Section; label: string; glyph: string }> = [
   { id: "overview", label: "Visão geral", glyph: "◫" },
   { id: "documents", label: "Documentos", glyph: "▤" },
@@ -120,54 +120,8 @@ const NAV_ITEMS: Array<{ id: Section; label: string; glyph: string }> = [
   { id: "history", label: "Histórico", glyph: "◷" },
   { id: "search", label: "Pesquisa", glyph: "⌕" },
   { id: "audit", label: "Auditoria", glyph: "◎" },
+  { id: "system", label: "Sistema", glyph: "⚙" },
 ];
-
-async function api<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${token}`);
-  if (init.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-
-  const response = await fetch(path, { ...init, headers, cache: "no-store" });
-  if (response.status === 204) return undefined as T;
-
-  const contentType = response.headers.get("content-type") ?? "";
-  const payload: unknown = contentType.includes("application/json")
-    ? await response.json()
-    : await response.text();
-
-  if (!response.ok) {
-    const message =
-      typeof payload === "object" && payload !== null && "error" in payload
-        ? String((payload as { error: unknown }).error)
-        : `Falha HTTP ${response.status}`;
-    const error = new Error(message) as APIError;
-    error.status = response.status;
-    throw error;
-  }
-
-  return payload as T;
-}
-
-function formatDate(value?: string): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-}
-
-function formatBytes(value: number): string {
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 function decisionClass(decision: string): string {
   if (decision === "allow" || decision === "success") return "status status-good";
@@ -395,7 +349,7 @@ function App(): JSX.Element {
     try {
       const result = await api<SearchResult>(
         token,
-        `/api/v1/search?q=${encodeURIComponent(normalized)}&limit=20`,
+        `/api/v1/search?q=${encodeURIComponent(normalized)}`,
       );
       setSearchResults(result);
     } catch (cause) {
@@ -541,6 +495,10 @@ function App(): JSX.Element {
           {section === "audit" && (
             <AuditPage token={token} onError={setError} onUnauthorized={logout} />
           )}
+          {section === "system" && (
+            <SystemPage token={token} refreshKey={refreshKey} onUnauthorized={logout}
+              onSaved={() => setSearchResults(null)} />
+          )}
           <footer class="content-footer">
             <span>PicoPersonal</span>
             <span>Seus dados permanecem no seu ambiente.</span>
@@ -560,6 +518,7 @@ function sectionSubtitle(section: Section): string {
     history: "Consulte mensagens e eventos registrados nas interações.",
     search: "Encontre memórias, documentos, tarefas e anexos.",
     audit: "Acompanhe decisões de política e operações administrativas.",
+    system: "Configure a pesquisa, confira o banco de dados e gerencie cópias locais.",
   };
   return subtitles[section];
 }

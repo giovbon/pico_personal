@@ -2,7 +2,7 @@
 
 ## Current scope
 
-The first backup command creates one ZIP containing:
+Each system backup is a ZIP containing the following data.
 
 - A standalone SQLite snapshot produced with `VACUUM INTO`, so committed WAL content is included in a consistent database image.
 - Every attachment blob referenced by the attachment records in that database snapshot.
@@ -13,6 +13,18 @@ The database is copied as a whole. This preserves interaction history, memories,
 Attachment files are copied in their stored representation. Sensitive and secret attachment blobs therefore remain encrypted exactly as stored. Sensitive/secret database payloads remain encrypted in the SQLite snapshot. Normal-classified data is not additionally encrypted by the backup format; treat the ZIP as private personal data. The manifest hashes the exact stored bytes. Backup creation also compares normal attachment blobs with their SQLite size/SHA-256 metadata. For encrypted attachments, SQLite's size and SHA-256 refer to the plaintext, so the backup preserves and hashes the ciphertext without decrypting it; use the matching master key and read the restored attachment to verify successful decryption.
 
 The archive deliberately does **not** contain the local master key, API bearer token, runtime configuration, Telegram bot configuration, PicoClaw configuration, logs or external MCP server data. Back up the master-key file separately and securely. Without the matching key, encrypted records and credential values in a restored database cannot be decrypted. Keep a secure copy of the key outside the backup archive.
+
+## Owner console
+
+Open **Sistema → Backups locais** in the authenticated console. All files stay on the API host. With a database named `personal.db`, the server uses a private `personal.db.backups/` directory beside the database. The directory must be separate from attachment storage. Keep a trusted copy off the device in case the disk fails.
+
+1. Choose **Criar backup**, review the destination and confirm within two minutes. The server verifies the staged ZIP before publishing it as `backup-<id>.zip` with mode `0600`.
+2. Select **Verificar** to check an existing archive. The result summarizes schema version, attachment count and uncompressed size. It does not test the master key.
+3. Choose **Restaurar**, review the source and destination, then confirm. The server checks that the ZIP still matches the preview, verifies it and restores into a fresh `recovery-<id>/` under the same private directory. The running instance keeps using its original data. Follow [Reconnect the restored data](#reconnect-the-restored-data) to use that copy.
+
+Backups include SQLite search preferences. The master key stays outside every archive. **Keep a separate, secure copy of the matching key.** Anyone with the ZIP can read normal data.
+
+The console only lists private regular files matching the managed naming convention. It accepts no uploads, downloads or custom destinations. Creation, verification and recovery run one at a time per API process with a four-minute request context. Allow space for temporary snapshots, a private copy of the ZIP during recovery and the restored data. Use the CLI for longer operations and trusted archives stored elsewhere.
 
 ## Create a backup
 

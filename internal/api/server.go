@@ -30,6 +30,7 @@ const (
 )
 
 type Server struct {
+	backups backupOperations
 	model *embedding.Model
 	indexRequested chan struct{}
 	db *storage.DB
@@ -208,6 +209,13 @@ func NewServer(db *storage.DB, keyring *security.Keyring, attachmentDirectory, t
 func (s *Server) Handler() http.Handler {
 	apiMux := http.NewServeMux()
 	apiMux.HandleFunc("GET /api/v1/health", s.health)
+	apiMux.HandleFunc("GET /api/v1/system", s.system)
+	apiMux.HandleFunc("PUT /api/v1/system/settings", s.updateSettings)
+	apiMux.HandleFunc("POST /api/v1/system/check", s.checkDatabase)
+	apiMux.HandleFunc("GET /api/v1/backups", s.listBackups)
+	apiMux.HandleFunc("POST /api/v1/backups/preview", s.backupHandler(s.previewBackup))
+	apiMux.HandleFunc("POST /api/v1/backups/confirm", s.backupHandler(s.confirmBackup))
+	apiMux.HandleFunc("POST /api/v1/backups/{id}/verify", s.backupHandler(s.verifyBackup))
 	apiMux.HandleFunc("GET /api/v1/documents", s.listDocuments)
 	apiMux.HandleFunc("POST /api/v1/documents", s.createDocument)
 	apiMux.HandleFunc("GET /api/v1/documents/{id}", s.getDocument)
@@ -865,7 +873,20 @@ func (s *Server) listInteractionHistory(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query().Get("q")
-	limit := 20
+	if err := s.authorize(r.Context(), policy.ActionLocalRead, "search", "", "normal"); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	settings, err := s.db.ConsoleSettings(r.Context())
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	model := s.model
+	if !settings.HybridSearch {
+		model = nil
+	}
+	limit := settings.SearchLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed < 1 || parsed > 100 {
@@ -873,10 +894,6 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		limit = parsed
-	}
-	if err := s.authorize(r.Context(), policy.ActionLocalRead, "search", "", "normal"); err != nil {
-		writePolicyError(w, err)
-		return
 	}
 	documents, err := s.db.SearchDocuments(r.Context(), query, limit, s.keyring)
 	if err != nil {
@@ -893,14 +910,14 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		writeStorageError(w, err)
 		return
 	}
-	memories, err := s.db.SearchHybridMemoriesAt(r.Context(), query, time.Now().UTC(), limit, s.model)
+	memories, err := s.db.SearchHybridMemoriesAt(r.Context(), query, time.Now().UTC(), limit, model)
 	if err != nil {
 		writeStorageError(w, err)
 		return
 	}
 	response := searchResponse{
 		Memories: make([]memorySearchResult, 0, len(memories)),
-		SemanticEnabled: s.model != nil,
+		SemanticEnabled: model != nil,
 		Documents: make([]documentResponse, 0, len(documents)),
 		Tasks: make([]taskResponse, 0, len(tasks)),
 		Attachments: make([]attachmentResponse, 0, len(attachments)),
