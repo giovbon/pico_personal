@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -210,5 +211,132 @@ func TestWriteSystemBackupRejectsInMemoryAndUnmigratedDatabases(t *testing.T) {
 	}
 	if _, err := unmigratedStore.WriteSystemBackup(ctx, io.Discard); err == nil {
 		t.Fatal("unmigrated database was accepted for a system backup")
+	}
+}
+
+
+func rebuildSystemBackupForTest(t *testing.T, files map[string][]byte, manifest SystemBackupManifest) []byte {
+	t.Helper()
+	var output bytes.Buffer
+	writer := zip.NewWriter(&output)
+	names := make([]string, 0, len(files))
+	for name := range files {
+		if name != systemBackupManifestName {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		entry, err := writer.Create(name)
+		if err != nil {
+			t.Fatalf("create ZIP entry %q: %v", name, err)
+		}
+		if _, err := entry.Write(files[name]); err != nil {
+			t.Fatalf("write ZIP entry %q: %v", name, err)
+		}
+	}
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("encode backup manifest: %v", err)
+	}
+	entry, err := writer.Create(systemBackupManifestName)
+	if err != nil {
+		t.Fatalf("create manifest ZIP entry: %v", err)
+	}
+	if _, err := entry.Write(manifestBytes); err != nil {
+		t.Fatalf("write manifest ZIP entry: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close generated ZIP: %v", err)
+	}
+	return output.Bytes()
+}
+
+func writeSystemBackupForVerificationTest(t *testing.T) (string, map[string][]byte, SystemBackupManifest) {
+	t.Helper()
+	ctx := context.Background()
+	db, keyring, root := openContentTestDB(t)
+	store, err := NewAttachmentStore(db, filepath.Join(root, "verify-attachments"))
+	if err != nil {
+		t.Fatalf("NewAttachmentStore() error = %v", err)
+	}
+	if _, err := db.CreateDocument(ctx, DocumentInput{
+		ID: "verify-document", Title: "Verification", Content: "Backup verification test",
+	}, keyring); err != nil {
+		t.Fatalf("CreateDocument() error = %v", err)
+	}
+	if _, err := store.Save(ctx, AttachmentInput{
+		ID: "verify-attachment", FileName: "verify.txt",
+		MediaType: "text/plain", Content: []byte("verify attachment content"),
+	}, keyring); err != nil {
+		t.Fatalf("AttachmentStore.Save() error = %v", err)
+	}
+	var output bytes.Buffer
+	if _, err := store.WriteSystemBackup(ctx, &output); err != nil {
+		t.Fatalf("WriteSystemBackup() error = %v", err)
+	}
+	files, manifest := readSystemBackup(t, output.Bytes())
+	archivePath := filepath.Join(t.TempDir(), "backup.zip")
+	if err := os.WriteFile(archivePath, output.Bytes(), 0o600); err != nil {
+		t.Fatalf("write backup archive: %v", err)
+	}
+	return archivePath, files, manifest
+}
+
+func TestVerifySystemBackupChecksContainerSQLiteAndAttachmentInventory(t *testing.T) {
+	archivePath, _, manifest := writeSystemBackupForVerificationTest(t)
+	result, err := VerifySystemBackup(context.Background(), archivePath)
+	if err != nil {
+		t.Fatalf("VerifySystemBackup() error = %v", err)
+	}
+	if result.CreatedAt.IsZero() || !result.CreatedAt.Equal(manifest.CreatedAt) {
+		t.Fatalf("verification creation time = %v, want %v", result.CreatedAt, manifest.CreatedAt)
+	}
+	if result.SchemaVersion != manifest.SchemaVersion || result.AppliedMigrations != manifest.AppliedMigrations {
+		t.Fatalf("verification schema metadata = %+v, manifest = %+v", result, manifest)
+	}
+	if result.Attachments != 1 || result.Files != 2 || result.Bytes <= 0 {
+		t.Fatalf("unexpected verification summary: %+v", result)
+	}
+}
+
+func TestVerifySystemBackupRejectsChangedChecksum(t *testing.T) {
+	archivePath, files, manifest := writeSystemBackupForVerificationTest(t)
+	manifest.Attachments[0].SHA256 = strings.Repeat("0", 64)
+	corruptPath := filepath.Join(t.TempDir(), "checksum-mismatch.zip")
+	corrupt := rebuildSystemBackupForTest(t, files, manifest)
+	if err := os.WriteFile(corruptPath, corrupt, 0o600); err != nil {
+		t.Fatalf("write modified backup: %v", err)
+	}
+	if _, err := VerifySystemBackup(context.Background(), corruptPath); err == nil {
+		t.Fatal("backup with a changed attachment checksum was accepted")
+	}
+	if _, err := VerifySystemBackup(context.Background(), archivePath); err != nil {
+		t.Fatalf("original archive stopped verifying after independent corruption test: %v", err)
+	}
+}
+
+func TestVerifySystemBackupRejectsAttachmentMissingFromDatabaseSnapshotPackage(t *testing.T) {
+	_, files, manifest := writeSystemBackupForVerificationTest(t)
+	delete(files, manifest.Attachments[0].Path)
+	manifest.Attachments = nil
+	archivePath := filepath.Join(t.TempDir(), "missing-blob.zip")
+	if err := os.WriteFile(archivePath, rebuildSystemBackupForTest(t, files, manifest), 0o600); err != nil {
+		t.Fatalf("write backup missing referenced attachment: %v", err)
+	}
+	if _, err := VerifySystemBackup(context.Background(), archivePath); err == nil {
+		t.Fatal("backup missing a database-referenced attachment was accepted")
+	}
+}
+
+func TestVerifySystemBackupRejectsUnsafeManifestPaths(t *testing.T) {
+	_, files, manifest := writeSystemBackupForVerificationTest(t)
+	manifest.Attachments[0].Path = "../outside.blob"
+	archivePath := filepath.Join(t.TempDir(), "unsafe-path.zip")
+	if err := os.WriteFile(archivePath, rebuildSystemBackupForTest(t, files, manifest), 0o600); err != nil {
+		t.Fatalf("write backup with unsafe path: %v", err)
+	}
+	if _, err := VerifySystemBackup(context.Background(), archivePath); err == nil {
+		t.Fatal("backup with a path traversal entry was accepted")
 	}
 }
