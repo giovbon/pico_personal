@@ -63,6 +63,7 @@ go run ./cmd/pico-personal capture status
 go run ./cmd/pico-personal capture retry
 go run ./cmd/pico-personal credentials list
 go run ./cmd/pico-personal backup create --output ~/Backups/pico-personal-$(date +%F-%H%M%S).zip
+go run ./cmd/pico-personal backup verify --input ~/Backups/pico-personal-YYYY-MM-DD-HHMMSS.zip
 ```
 
 The default database location is under the user's local application data directory. Set `PICO_PERSONAL_DB` to override it. The master key is stored outside SQLite under the user's configuration directory; set `PICO_PERSONAL_KEY_FILE` to override that path. Back up the key securely: encrypted records cannot be recovered without it. The key file and its parent directory must not be readable by group/others on Unix-like systems. Runtime settings and structured logging are centralized; see the [configuration guide](docs/architecture/configuration.md).
