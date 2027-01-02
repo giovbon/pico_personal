@@ -153,7 +153,7 @@ func TestPendingMemoryReviewUsesPolicyAndPreservesLifecycle(t *testing.T) {
 	for _, record := range records {
 		switch record.ID {
 		case "review-normal":
-			foundNormal = record.Classification == "normal" && record.State == ""
+			foundNormal = record.Classification == "normal" && record.Content == "PicoPersonal has a local owner console."
 		case "review-sensitive":
 			foundSensitive = record.Classification == "sensitive" && record.Content == "Sensitive memory content."
 		}
