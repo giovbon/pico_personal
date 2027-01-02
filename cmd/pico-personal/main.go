@@ -125,15 +125,17 @@ func runDB(ctx context.Context, args []string) error {
 
 func runBackup(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("expected backup command: create or verify")
+		return errors.New("expected backup command: create, verify or restore")
 	}
 	switch args[0] {
 	case "create":
 		return runBackupCreate(ctx, args[1:])
 	case "verify":
 		return runBackupVerify(ctx, args[1:])
+	case "restore":
+		return runBackupRestore(ctx, args[1:])
 	default:
-		return errors.New("expected backup command: create or verify")
+		return errors.New("expected backup command: create, verify or restore")
 	}
 }
 
@@ -156,6 +158,28 @@ func runBackupVerify(ctx context.Context, args []string) error {
 	fmt.Printf("Backup verified: %s\nCreated at: %s\nSchema version: %d\nApplied migrations: %d\nAttachment blobs: %d\nData files: %d\nUncompressed bytes: %d\n",
 		*inputPath, result.CreatedAt.Format(time.RFC3339), result.SchemaVersion,
 		result.AppliedMigrations, result.Attachments, result.Files, result.Bytes)
+	return nil
+}
+
+func runBackupRestore(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("backup restore", flag.ContinueOnError)
+	inputPath := flags.String("input", "", "verified system backup ZIP path (required)")
+	destination := flags.String("directory", "", "new application data directory (required; existing paths are never overwritten)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("backup restore does not accept positional arguments")
+	}
+	if strings.TrimSpace(*inputPath) == "" || strings.TrimSpace(*destination) == "" {
+		return errors.New("backup restore requires both --input and --directory")
+	}
+	result, err := storage.RestoreSystemBackup(ctx, *inputPath, *destination)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Backup restored to a new directory.\nDatabase: %s\nAttachments: %s\nAttachment blobs: %d\nSchema version: %d\nRestored bytes: %d\nMaster key: not included; restore the matching key separately before using encrypted records.\n",
+		result.DatabasePath, result.AttachmentDirectory, result.Attachments, result.SchemaVersion, result.Bytes)
 	return nil
 }
 
@@ -895,6 +919,7 @@ Usage:
   pico-personal db status  [--path PATH]
   pico-personal backup create --output PATH [--db PATH] [--attachments DIR]
   pico-personal backup verify --input PATH
+  pico-personal backup restore --input PATH --directory NEW_DIRECTORY
   pico-personal security init-key [--path PATH] [--key-id ID]
   pico-personal hook [--db PATH] [--key-file PATH] [--key-id ID]
   pico-personal capture status [--db PATH]
