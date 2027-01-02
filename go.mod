@@ -5,6 +5,7 @@ go 1.25.13
 require (
 	github.com/x448/float16 v0.8.4
 	golang.org/x/text v0.37.0
+	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.53.0
 )
 

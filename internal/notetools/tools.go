@@ -1,4 +1,4 @@
-// Package notetools implements the read-only tools.yaml adapters over SQLite.
+// Package notetools implements tools.yaml adapters over SQLite.
 package notetools
 
 import (

@@ -87,6 +87,7 @@ type taskResponse struct {
 }
 
 type attachmentResponse struct {
+	Folder string `json:"folder,omitempty"`
 	ID string `json:"id"`
 	DocumentID string `json:"document_id,omitempty"`
 	FileName string `json:"file_name"`
@@ -1475,7 +1476,7 @@ func mapTask(record storage.TaskRecord) taskResponse {
 
 func mapAttachment(record storage.AttachmentRecord) attachmentResponse {
 	return attachmentResponse{
-		ID:record.ID, DocumentID:record.DocumentID, FileName:record.FileName,
+		ID:record.ID, Folder:record.Folder, DocumentID:record.DocumentID, FileName:record.FileName,
 		MediaType:record.MediaType, SizeBytes:record.SizeBytes, SHA256:record.SHA256,
 		Classification:record.Classification, CreatedAt:record.CreatedAt,
 		DownloadURL:"/api/v1/attachments/"+url.PathEscape(record.ID),

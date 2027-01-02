@@ -967,6 +967,7 @@ func printUsage() {
 
 Usage:
   pico-personal version
+  pico-personal tool save_note|append_note|add_tags|manage_file|save_files (ARG_* environment)
   pico-personal tool read_note|find_file|search_content|current_datetime (ARG_* environment)
   pico-personal db migrate [--path PATH]
   pico-personal db status  [--path PATH]

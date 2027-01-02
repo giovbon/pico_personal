@@ -10,6 +10,7 @@ PicoPersonal reads runtime configuration from environment variables. Command-lin
 | `PICO_PERSONAL_KEY_FILE` | `$XDG_CONFIG_HOME/pico-personal/master.key` or `~/.config/pico-personal/master.key` | Local AES-256-GCM master key |
 | `PICO_PERSONAL_KEY_ID` | `local-v1` | Identifier stored with encrypted payloads |
 | `PICO_PERSONAL_ATTACHMENTS` | `$XDG_DATA_HOME/pico-personal/attachments` or `~/.local/share/pico-personal/attachments` | Private binary attachment directory |
+| `PICO_PERSONAL_IMPORT_DIR` | Unset, imports disabled | Absolute path to a dedicated [file inbox](note-tools.md#file-inbox) for save_files |
 
 ## HTTP API
 

@@ -5,6 +5,7 @@ import "./attachments.css";
 export type AttachmentRecord = {
   id: string;
   document_id?: string;
+  folder?: string;
   file_name: string;
   media_type: string;
   size_bytes: number;
@@ -52,7 +53,7 @@ export function AttachmentRow({ item, token, onUnauthorized }: Access & { item: 
     <div class="document-icon" aria-hidden="true">↓</div>
     <div class="document-main">
       <strong title={item.file_name}>{item.file_name}</strong>
-      <span>{formatBytes(item.size_bytes)} · {item.classification === "sensitive" ? "Sensível" : "Normal"} · {formatDate(item.created_at)}</span>
+      <span>{item.folder && item.folder + " · "}{formatBytes(item.size_bytes)} · {item.classification === "sensitive" ? "Sensível" : "Normal"} · {formatDate(item.created_at)}</span>
       {error && <small role="alert">Não foi possível baixar o arquivo.</small>}
     </div>
     <button class="button button-quiet" type="button" disabled={busy} aria-label={"Baixar " + item.file_name}

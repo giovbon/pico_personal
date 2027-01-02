@@ -24,11 +24,11 @@
 - [x] Implement task CRUD, status transitions and archival.
 - [x] Add privacy-aware FTS5 search for documents, tasks and normal attachment metadata.
 - [x] Implement date-based Markdown daily logs with idempotent entry IDs.
-- [ ] Add compatibility mappings for the supplied tools.yaml.
-  - [x] Implement SQLite-backed read_note, find_file, search_content and local current_datetime in the [read-only tool adapter](architecture/note-tools.md).
-  - [ ] Implement save_note, append_note, add_tags, save_files and managed file operations with scoped write authorization.
+- [x] Add compatibility mappings for the supplied tools.yaml.
+  - [x] Implement SQLite-backed read_note, find_file, search_content and local current_datetime in the [tool adapter](architecture/note-tools.md).
+  - [x] Implement save_note, append_note, add_tags, save_files and managed file operations with scoped write authorization.
 - [x] Add validated ZIP import/export for Markdown and attachments, with hashes, secret exclusion and explicit sensitive-data opt-in.
-- [ ] Make SilverBullet integration optional.
+- [x] Make SilverBullet optional for the nine local tool adapters.
 
 ## Milestone 3 — Memory and search
 

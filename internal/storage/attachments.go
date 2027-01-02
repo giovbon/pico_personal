@@ -23,6 +23,7 @@ var ErrAttachmentNotFound = errors.New("attachment not found")
 type AttachmentInput struct {
 	ID string
 	DocumentID string
+	Folder string
 	FileName string
 	MediaType string
 	Content []byte
@@ -34,6 +35,7 @@ type AttachmentRecord struct {
 	ID string
 	DocumentID string
 	StorageKey string
+	Folder string
 	FileName string
 	MediaType string
 	SizeBytes int64
@@ -45,6 +47,7 @@ type AttachmentRecord struct {
 }
 
 type sealedAttachmentMetadata struct {
+	Folder string
 	FileName string
 	MediaType string
 }
@@ -71,6 +74,11 @@ func NewAttachmentStore(db *DB, directory string) (*AttachmentStore, error) {
 
 func (store *AttachmentStore) Save(ctx context.Context, input AttachmentInput, keyring *security.Keyring) (AttachmentRecord, error) {
 	if store == nil || store.db == nil { return AttachmentRecord{}, errors.New("attachment store is not initialized") }
+	return store.save(ctx,input,keyring,store.db.sql)
+}
+
+func (store *AttachmentStore) save(ctx context.Context,input AttachmentInput,keyring *security.Keyring,exec interface{ExecContext(context.Context,string,...any)(sql.Result,error)}) (AttachmentRecord,error) {
+	if store == nil || store.db == nil { return AttachmentRecord{}, errors.New("attachment store is not initialized") }
 	fileName := path.Base(strings.ReplaceAll(strings.TrimSpace(input.FileName), "\\", "/"))
 	if fileName == "" || fileName == "." || fileName == "/" { return AttachmentRecord{}, errors.New("attachment filename is required") }
 	if input.ID == "" {
@@ -92,7 +100,7 @@ func (store *AttachmentStore) Save(ctx context.Context, input AttachmentInput, k
 		if err != nil { return AttachmentRecord{}, err }
 		blob, err = keyring.Encrypt(blob, blobAAD)
 		if err != nil { return AttachmentRecord{}, fmt.Errorf("encrypt attachment: %w", err) }
-		metadata, err := json.Marshal(sealedAttachmentMetadata{FileName:fileName, MediaType:input.MediaType})
+		metadata, err := json.Marshal(sealedAttachmentMetadata{Folder:input.Folder, FileName:fileName, MediaType:input.MediaType})
 		if err != nil { return AttachmentRecord{}, fmt.Errorf("encode attachment metadata: %w", err) }
 		metaAAD, err := security.AssociatedData("attachments", input.ID)
 		if err != nil { return AttachmentRecord{}, err }
@@ -107,7 +115,7 @@ func (store *AttachmentStore) Save(ctx context.Context, input AttachmentInput, k
 	if err != nil { return AttachmentRecord{}, err }
 	if err := writePrivateAttachment(store.directory, filePath, blob); err != nil { return AttachmentRecord{}, err }
 	now := time.Now().UTC()
-	_, err = store.db.sql.ExecContext(ctx,
+	_, err = exec.ExecContext(ctx,
 		"INSERT INTO attachments(id,document_id,storage_key,original_name,media_type,size_bytes,sha256,content_encrypted,classification,agent_access,sealed_metadata,encryption_key_id,created_at) "+
 		"VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		input.ID, nullableString(input.DocumentID), storageKey, nullableString(fileName), nullableString(input.MediaType),
@@ -118,7 +126,7 @@ func (store *AttachmentStore) Save(ctx context.Context, input AttachmentInput, k
 		return AttachmentRecord{}, fmt.Errorf("save attachment metadata: %w", err)
 	}
 	return AttachmentRecord{
-		ID:input.ID, DocumentID:input.DocumentID, StorageKey:storageKey, FileName:fileName,
+		ID:input.ID, Folder:input.Folder, DocumentID:input.DocumentID, StorageKey:storageKey, FileName:fileName,
 		MediaType:input.MediaType, SizeBytes:int64(len(input.Content)), SHA256:checksum,
 		Classification:classification, AgentAccess:access, CreatedAt:now,
 	}, nil

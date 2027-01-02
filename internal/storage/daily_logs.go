@@ -50,6 +50,14 @@ func (db *DB) GetDailyLog(ctx context.Context, date string, keyring *security.Ke
 // AppendDailyLogEntry appends one timestamped Markdown section. Entry IDs are
 // unique, so replaying the same event is idempotent and will not duplicate text.
 func (db *DB) AppendDailyLogEntry(ctx context.Context, input DailyLogEntryInput, keyring *security.Keyring) (DocumentRecord, bool, error) {
+	return db.appendDailyLogEntry(ctx,input,keyring,false)
+}
+
+func (db *DB) AppendAgentDailyLog(ctx context.Context,input DailyLogEntryInput) (DocumentRecord,bool,error) {
+ return db.appendDailyLogEntry(ctx,input,nil,true)
+}
+
+func (db *DB) appendDailyLogEntry(ctx context.Context,input DailyLogEntryInput,keyring *security.Keyring,agent bool) (DocumentRecord,bool,error) {
 	if db == nil || db.sql == nil {
 		return DocumentRecord{}, false, errors.New("database is not open")
 	}
@@ -153,7 +161,7 @@ func (db *DB) AppendDailyLogEntry(ctx context.Context, input DailyLogEntryInput,
 		return DocumentRecord{}, false, fmt.Errorf("read daily log document: %w", err)
 	}
 
-	if record.DeletedAt != nil {
+	if record.DeletedAt != nil || (agent && (record.Classification != "normal" || record.AgentAccess != "allow")) {
 		return DocumentRecord{}, false, ErrDocumentNotFound
 	}
 	section := "## " + entryTime.Format("15:04") + "\n\n" + input.Content

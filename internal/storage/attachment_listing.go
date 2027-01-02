@@ -79,6 +79,7 @@ func (r *AttachmentRecord) openMetadata(keyring *security.Keyring, keyID string,
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return err
 	}
+	r.Folder = payload.Folder
 	r.FileName, r.MediaType = payload.FileName, payload.MediaType
 	return nil
 }

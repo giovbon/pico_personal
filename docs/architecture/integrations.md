@@ -19,7 +19,7 @@ The optional [memory context hook](memory-context.md) was tested against PicoCla
 
 ## Existing user tools
 
-The [SQLite note adapter](note-tools.md) implements find_file, read_note, search_content and current_datetime. The example configuration can replace these four commands independently.
+The [SQLite note adapter](note-tools.md) provides nine commands for retrieval, local time, note changes and encrypted attachment imports. The example configuration can replace individual commands.
 
 The supplied tools.yaml contains these existing tools:
 
@@ -33,7 +33,7 @@ The supplied tools.yaml contains these existing tools:
 - search_content
 - manage_file
 
-These are candidates for the Documents module. Preserve familiar operation semantics through compatibility wrappers where useful. Replace hard-coded SilverBullet paths with the configured PicoPersonal document store. Do not carry forward unsafe filesystem deletion behavior.
+The adapters use SQLite virtual paths. File import reads a dedicated inbox. File management is restricted to Markdown notes.
 
 ### External services
 - gcal
@@ -48,7 +48,7 @@ Keep these as external integrations initially. Record relevant operations, outco
 ### Utility
 - current_datetime
 
-Provide this through the runtime or a small built-in utility rather than a shell subprocess.
+The built-in command uses the São Paulo time zone.
 
 ## Tool governance
 

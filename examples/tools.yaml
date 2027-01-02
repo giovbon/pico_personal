@@ -52,3 +52,84 @@ tools:
     timeout_sec: 15
     parameters: {}
     command: pico-personal tool current_datetime
+  - name: save_note
+    description: Cria uma nota Markdown no SQLite. Nunca sobrescreve uma nota existente.
+    timeout_sec: 150
+    parameters:
+      title:
+        type: string
+        required: true
+        description: Título da nota, sem pastas.
+      folder:
+        type: string
+        description: Pasta virtual. Padrão Inbox.
+      content:
+        type: string
+        required: true
+        description: Corpo Markdown da nota.
+    command: pico-personal tool save_note
+  - name: append_note
+    description: Registra texto no diário, cria uma tarefa ou acrescenta texto a uma nota.
+    timeout_sec: 150
+    parameters:
+      mode:
+        type: string
+        description: daily (padrão), task ou file.
+      content:
+        type: string
+        required: true
+        description: Texto a acrescentar ou título da tarefa.
+      path:
+        type: string
+        description: Caminho virtual da nota existente para file.
+      date:
+        type: string
+        description: Data do diário ou vencimento da tarefa em AAAA-MM-DD.
+      timestamp:
+        type: string
+        description: Horário HH:MM do diário ou true para incluir a hora atual em file.
+    command: pico-personal tool append_note
+  - name: add_tags
+    description: Adiciona tags ao frontmatter YAML de uma nota sem duplicar tags nem modificar o corpo.
+    timeout_sec: 150
+    parameters:
+      path:
+        type: string
+        required: true
+        description: Caminho virtual da nota retornado por find_file.
+      tags:
+        type: string
+        required: true
+        description: Tags separadas por vírgulas.
+    command: pico-personal tool add_tags
+  - name: manage_file
+    description: Move, copia, renomeia ou exclui logicamente uma nota Markdown do PicoPersonal.
+    timeout_sec: 150
+    parameters:
+      action:
+        type: string
+        required: true
+        description: move, copy, rename ou delete.
+      source:
+        type: string
+        required: true
+        description: Caminho virtual completo da nota.
+      dest:
+        type: string
+        description: Pasta ou caminho terminado em .md para move e copy. Apenas nome para rename.
+    command: pico-personal tool manage_file
+  - name: save_files
+    description: Importa até 10 arquivos da pasta de entrada como anexos criptografados. Limite total de 25 MiB.
+    timeout_sec: 150
+    parameters:
+      files:
+        type: string
+        required: true
+        description: Um caminho por linha dentro da pasta de entrada.
+      original_names:
+        type: string
+        description: Nomes originais na mesma ordem, um por linha.
+      folder:
+        type: string
+        description: Pasta virtual opcional. Automática por extensão se omitida.
+    command: pico-personal tool save_files
