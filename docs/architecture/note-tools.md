@@ -31,7 +31,7 @@ Initialize the key once with `pico-personal security init-key`. Use the same key
 
 Each invocation checks agent policy and uses a fresh local operation ID. The approval preview includes resolved arguments and, for existing notes, an opaque record reference and revision. Telegram receives these previews, including the submitted text. The service rejects secrets and incomplete previews over 3,000 formatted argument bytes when approval is required. Private identifiers detected in normal note input are rejected. Keep sensitive notes in the owner console.
 
-The PicoClaw hook and the local command authorize independently. The command has no authenticated proof of the hook decision, so a write can prompt twice. A grant from another call cannot authorize this one. A pending, rejected or expired approval does not write content. If an invocation times out, inspect the record before retrying. Separate append calls can create separate entries.
+By default the PicoClaw hook and the local command authorize independently. The [managed adapter](deployment.md#connect-an-existing-picoclaw-runtime) can delegate a single write approval to the trusted local command. Outside managed mode, the command has no authenticated proof of the hook decision, so a write can prompt twice. A grant from another call cannot authorize this one. A pending, rejected or expired approval does not write content. If an invocation times out, inspect the record before retrying. Separate append calls can create separate entries.
 
 | Tool | Result |
 |---|---|

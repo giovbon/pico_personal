@@ -1,0 +1,14 @@
+*
+!go.mod
+!go.sum
+!internal/
+!internal/**
+!cmd/
+!cmd/**
+!examples/
+!examples/**
+!web/
+!web/**
+web/node_modules
+web/dist
+internal/api/web/dist

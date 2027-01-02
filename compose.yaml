@@ -1,0 +1,49 @@
+name: pico-personal
+x-runtime: &runtime
+  build: .
+  image: pico-personal:local
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:mode=1777,nosuid,nodev
+services:
+  api:
+    <<: *runtime
+    ports:
+      - "127.0.0.1:${PICO_PORT:-8787}:8787"
+    volumes:
+      - data:/data
+      - config:/config
+      - "${PICO_SKILLS_VOLUME:-skills}:/skills"
+      - "${PICO_INBOX_VOLUME:-inbox}:/incoming:ro"
+    environment:
+      PICO_PERSONAL_SKILLS_DIR: /skills
+      PICO_PERSONAL_IMPORT_DIR: /incoming
+      PICO_PERSONAL_TELEGRAM_OWNER_ID: "${PICO_PERSONAL_TELEGRAM_OWNER_ID:-}"
+      PICO_PERSONAL_CONTEXT_TOKENS: "${PICO_PERSONAL_CONTEXT_TOKENS:-0}"
+    healthcheck:
+      test: ["CMD", "pico-personal", "healthcheck"]
+      interval: 30s
+      start_period: 10s
+      timeout: 5s
+      retries: 3
+  approvals:
+    <<: *runtime
+    profiles: [telegram]
+    depends_on:
+      api:
+        condition: service_healthy
+    command: ["approvals","serve"]
+    environment:
+      PICO_PERSONAL_TELEGRAM_OWNER_ID: "${PICO_PERSONAL_TELEGRAM_OWNER_ID:-}"
+      PICO_PERSONAL_TELEGRAM_APPROVAL_BOT_TOKEN: "${PICO_PERSONAL_TELEGRAM_APPROVAL_BOT_TOKEN:-}"
+    volumes:
+      - data:/data
+      - config:/config:ro
+volumes:
+  data:
+  config:
+  skills:
+  inbox:

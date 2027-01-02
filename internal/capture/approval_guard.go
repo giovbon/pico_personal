@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/giovbon/pico_personal/internal/approval"
+	"github.com/giovbon/pico_personal/internal/notetools"
 	"github.com/giovbon/pico_personal/internal/policy"
 	"github.com/giovbon/pico_personal/internal/security"
 )
@@ -27,6 +28,26 @@ func (r *Recorder) AuthorizeTool(
 	request, operation, err := r.buildToolPolicyRequest(ctx, payload)
 	if err != nil {
 		return false, "tool request could not be verified", err
+	}
+	if name, managed := r.managedTool(payload.Tool); managed {
+		// The trusted adapter performs the final decision on the resolved
+		// note revision or file manifest. Never skip a hook-specific denial.
+		if payload.Context == nil || payload.Context.Inbound == nil {
+			return false, "private owner session required", nil
+		}
+		in := payload.Context.Inbound
+		if in.Channel != "telegram" || in.ChatType != "direct" || in.SenderID != r.managedOwner || in.ChatID != r.managedOwner || payload.Meta.ParentTurnID != "" || payload.Meta.TurnID == "" {
+			return false, "private owner session required", nil
+		}
+		if !notetools.IsWrite(name) {
+			request.Action = policy.ActionToolExecute
+		}
+		request.OperationDigest = ""
+		d, err := engine.Evaluate(ctx, request)
+		if err != nil || d.Effect == policy.EffectDeny || (d.RequiresApproval && (d.PolicyID != "" || !notetools.IsWrite(name))) {
+			return false, "managed operation blocked by hook policy", err
+		}
+		return true, "trusted adapter enforces operation approval", nil
 	}
 	if manager != nil {
 		return manager.Authorize(ctx, request, operation)
@@ -99,7 +120,7 @@ func (r *Recorder) buildToolPolicyRequest(
 		ResourceType: "tool", ResourceID: toolName, Classification: classification,
 		Destination: "tool_runtime", Purpose: "tool_execution", Tool: toolName,
 		OperationDigest: policy.ComputeOperationDigest(canonical),
-		ConversationID: conversationID, TurnID: turnRef,
+		ConversationID:  conversationID, TurnID: turnRef,
 	}, canonical, nil
 }
 
@@ -127,4 +148,36 @@ func normalizeAfterToolPayload(payload *afterToolPayload) {
 	if payload.Arguments == nil {
 		payload.Arguments = payload.Args
 	}
+}
+
+// ConfigureManagedTools is explicit because only the trusted local binary
+// can be delegated approval. Never enable this for arbitrary shell tools.
+func (r *Recorder) ConfigureManagedTools(mode, owner string) error {
+	if mode != "" && mode != "mcp" && mode != "yaml" {
+		return errors.New("unknown managed tool mode")
+	}
+	if mode != "" && strings.TrimSpace(owner) == "" {
+		return errors.New("managed tools require a Telegram owner ID")
+	}
+	r.managedMode, r.managedOwner = mode, owner
+	return nil
+}
+
+func (r *Recorder) managedTool(name string) (string, bool) {
+	switch r.managedMode {
+	case "mcp":
+		var ok bool
+		name, ok = strings.CutPrefix(name, "mcp_pico_")
+		if !ok {
+			return "", false
+		}
+	case "yaml":
+	default:
+		return "", false
+	}
+	switch name {
+	case "find_file", "search_content", "read_note", "current_datetime":
+		return name, true
+	}
+	return name, notetools.IsWrite(name)
 }

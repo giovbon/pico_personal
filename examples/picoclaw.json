@@ -1,0 +1,32 @@
+{
+  "hooks": {
+    "enabled": true,
+    "defaults": {
+      "approval_timeout_ms": 110000,
+      "interceptor_timeout_ms": 110000
+    },
+    "processes": {
+      "pico-personal": {
+        "enabled": true,
+        "transport": "stdio",
+        "command": ["/usr/local/bin/pico-personal", "hook", "--managed-tools", "mcp"],
+        "observe": ["agent.tool.exec_start", "agent.tool.exec_end", "agent.tool.exec_skipped"],
+        "intercept": ["before_tool", "approve_tool", "after_tool"]
+      }
+    }
+  },
+  "tools": {
+    "mcp": {
+      "enabled": true,
+      "servers": {
+        "pico": {
+          "enabled": true,
+          "type": "stdio",
+          "command": "/usr/local/bin/pico-personal",
+          "args": ["mcp"],
+          "deferred": false
+        }
+      }
+    }
+  }
+}

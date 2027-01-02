@@ -67,7 +67,11 @@
 - [x] List, upload and download standalone and document-linked attachments in the owner console, enforcing document and attachment policies.
 - [x] Add owner-facing pending-memory review queue with policy-protected confirm/discard actions.
 - [x] Add initial lexical search view to the owner console.
-- [ ] Add search across permitted data and admin-only encrypted search.
+- [x] Add search across permitted data and admin-only encrypted search.
+- [x] Create, edit, activate and deactivate workspace skills.
+- [x] Serve the nine tools over stdio MCP and delegate managed write approval to the adapter.
+- [x] Provide a [Compose deployment](architecture/deployment.md) with optional Telegram approvals.
+- [ ] Validate Compose on the target ARM64 host with the real Telegram bots and PicoClaw.
 - [x] Add authenticated system-health status for SQLite migrations and capture retry queue, surfaced in the owner dashboard.
 - [x] Add [backup and restore controls](architecture/backup-restore.md#owner-console), including integrity and recovery validation.
   - [x] Require a single-use owner confirmation for managed backup creation and recovery to a new directory.

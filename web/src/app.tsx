@@ -1,10 +1,11 @@
+import { SkillsPage, PrivateSearch } from "./owner";
 import { useEffect, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { api, formatDate, type APIError } from "./api";
 import { Attachments, AttachmentRow, type AttachmentRecord } from "./attachments";
 import { SystemPage } from "./system";
 
-type Section = "overview" | "attachments" | "documents" | "memories" | "tasks" | "history" | "search" | "audit" | "system";
+type Section = "skills" | "overview" | "attachments" | "documents" | "memories" | "tasks" | "history" | "search" | "audit" | "system";
 
 type Health = {
   status: string;
@@ -112,6 +113,7 @@ const NAV_ITEMS: Array<{ id: Section; label: string; glyph: string }> = [
   { id: "history", label: "Histórico", glyph: "◷" },
   { id: "search", label: "Pesquisa", glyph: "⌕" },
   { id: "audit", label: "Auditoria", glyph: "◎" },
+  { id: "skills", label: "Skills", glyph: "◇" },
   { id: "system", label: "Sistema", glyph: "⚙" },
 ];
 
@@ -488,6 +490,7 @@ function App(): JSX.Element {
           {section === "audit" && (
             <AuditPage token={token} onError={setError} onUnauthorized={logout} />
           )}
+          {section === "skills" && <SkillsPage token={token} onUnauthorized={logout} />}
           {section === "system" && (
             <SystemPage token={token} refreshKey={refreshKey} onUnauthorized={logout}
               onSaved={() => setSearchResults(null)} />
@@ -512,6 +515,7 @@ function sectionSubtitle(section: Section): string {
     history: "Consulte mensagens e eventos registrados nas interações.",
     search: "Encontre memórias, documentos, tarefas e anexos.",
     audit: "Acompanhe decisões de política e operações administrativas.",
+    skills: "Gerencie as instruções locais do PicoClaw.",
     system: "Configure a pesquisa, confira o banco de dados e gerencie cópias locais.",
   };
   return subtitles[section];
@@ -958,11 +962,18 @@ function SearchPage({
   busy: boolean;
   onSearch: (query: string) => Promise<void>;
 }): JSX.Element {
+  const [privateMode, setPrivateMode] = useState(false);
+  const tabs = <div class="filter-tabs">
+    <button class={privateMode ? "filter-tab" : "filter-tab filter-tab-active"} onClick={() => setPrivateMode(false)}>Pesquisa geral</button>
+    <button class={privateMode ? "filter-tab filter-tab-active" : "filter-tab"} onClick={() => setPrivateMode(true)}>Pesquisa privada</button>
+  </div>;
+  if (privateMode) return <div class="page-stack">{tabs}<PrivateSearch token={token} onUnauthorized={onUnauthorized}/></div>;
   const total = results
     ? results.memories.length + results.documents.length + results.tasks.length + results.attachments.length
     : 0;
   return (
     <div class="page-stack">
+      {tabs}
       <section class="search-hero">
         <div class="eyebrow">BUSCA LOCAL</div>
         <h2>O que você está procurando?</h2>

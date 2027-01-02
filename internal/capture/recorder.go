@@ -16,6 +16,7 @@ import (
 // Recorder persists a normalized subset of PicoClaw events. Raw platform IDs
 // are used only in memory and are converted to keyed pseudonyms before storage.
 type Recorder struct {
+	managedMode, managedOwner string
 	memory  *memoryContext
 	db      *storage.DB
 	keyring *security.Keyring

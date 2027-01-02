@@ -9,18 +9,18 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/giovbon/pico_personal/internal/api"
-	"github.com/giovbon/pico_personal/internal/config"
 	"github.com/giovbon/pico_personal/internal/approval"
 	"github.com/giovbon/pico_personal/internal/capture"
+	"github.com/giovbon/pico_personal/internal/config"
 	"github.com/giovbon/pico_personal/internal/embedding"
 	"github.com/giovbon/pico_personal/internal/policy"
 	"github.com/giovbon/pico_personal/internal/security"
@@ -51,9 +51,31 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	switch args[0] {
+	case "healthcheck":
+		token, err := os.ReadFile(defaultAPITokenPath())
+		if err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:8787/api/v1/health", nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+		client := http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return errors.New("API unavailable")
+		}
+		return nil
 	case "version":
 		fmt.Println(version)
 		return nil
+	case "mcp":
+		return runMCP(ctx, currentConfig(), os.Stdin, os.Stdout)
 	case "tool":
 		return runNoteTool(ctx, args[1:])
 	case "db":
@@ -300,6 +322,7 @@ func pathIsWithin(directory, candidate string) bool {
 func runHook(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("hook", flag.ContinueOnError)
 	settings := currentConfig()
+	managed := flags.String("managed-tools", "", "trusted PicoPersonal adapter: mcp or yaml")
 	budget := flags.Int("context-tokens", settings.ContextTokens, "memory context token budget (0 disables enrichment)")
 	modelPath := flags.String("embedding-model", settings.EmbeddingModelPath, "local Pititinga-1 directory for memory context")
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
@@ -324,6 +347,9 @@ func runHook(ctx context.Context, args []string) error {
 	}
 	recorder, err := capture.NewRecorder(db, keyring)
 	if err != nil {
+		return err
+	}
+	if err := recorder.ConfigureManagedTools(*managed, settings.TelegramOwnerID); err != nil {
 		return err
 	}
 	if *budget != 0 {
@@ -399,7 +425,7 @@ func runCapture(ctx context.Context, args []string) error {
 	result, err := recorder.RetryPendingCaptureFailures(ctx, *limit, *maxAttempts)
 	if err != nil { return err }
 	fmt.Printf("Capture retry batch\nRequeued terminal failures: %d\nClaimed: %d\nSucceeded: %d\nRescheduled: %d\nFailed: %d\n",
-		requeued,result.Claimed,result.Succeeded,result.Rescheduled,result.Failed)
+		requeued, result.Claimed, result.Succeeded, result.Rescheduled, result.Failed)
 	return nil
 }
 
@@ -821,14 +847,17 @@ func runAPI(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("initialize authenticated API: %w", err)
 	}
+	if err := service.SetSkillsDirectory(os.Getenv("PICO_PERSONAL_SKILLS_DIR")); err != nil {
+		return fmt.Errorf("invalid skills directory: %w", err)
+	}
 	httpServer := &http.Server{
-		Addr: *listenAddress,
-		Handler: service.Handler(),
+		Addr:              *listenAddress,
+		Handler:           service.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 30 * time.Second,
-		WriteTimeout: 60 * time.Second,
-		IdleTimeout: 90 * time.Second,
-		MaxHeaderBytes: 1 << 20,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 	logger := slog.Default().With("component", "api")
 	if tokenCreated {
@@ -937,27 +966,27 @@ func runSecurity(args []string) error {
 
 func defaultAPIListenAddress() string { return currentConfig().APIListenAddress }
 
-func defaultAPIToken() string { return currentConfig().APIToken }
+func defaultAPIToken() string                 { return currentConfig().APIToken }
 func defaultTelegramApprovalBotToken() string { return currentConfig().TelegramApprovalBotToken }
-func defaultTelegramOwnerID() string { return currentConfig().TelegramOwnerID }
-func defaultMasterKeyID() string { return currentConfig().MasterKeyID }
-func defaultApprovalWait() time.Duration { return currentConfig().ApprovalWait }
-func defaultAPITokenPath() string { return currentConfig().APITokenFile }
-func defaultAttachmentPath() string { return currentConfig().AttachmentDir }
-func defaultMasterKeyPath() string { return currentConfig().MasterKeyPath }
+func defaultTelegramOwnerID() string          { return currentConfig().TelegramOwnerID }
+func defaultMasterKeyID() string              { return currentConfig().MasterKeyID }
+func defaultApprovalWait() time.Duration      { return currentConfig().ApprovalWait }
+func defaultAPITokenPath() string             { return currentConfig().APITokenFile }
+func defaultAttachmentPath() string           { return currentConfig().AttachmentDir }
+func defaultMasterKeyPath() string            { return currentConfig().MasterKeyPath }
 func currentConfig() config.Config {
 	cfg, err := config.Load()
 	if err == nil {
 		return cfg
 	}
 	return config.Config{
-		DatabasePath: config.DefaultDatabasePath(),
-		MasterKeyPath: config.DefaultMasterKeyPath(),
-		MasterKeyID: "local-v1",
-		AttachmentDir: config.DefaultAttachmentPath(),
+		DatabasePath:     config.DefaultDatabasePath(),
+		MasterKeyPath:    config.DefaultMasterKeyPath(),
+		MasterKeyID:      "local-v1",
+		AttachmentDir:    config.DefaultAttachmentPath(),
 		APIListenAddress: "127.0.0.1:8787",
-		APITokenFile: config.DefaultAPITokenPath(),
-		ApprovalWait: 90 * time.Second,
+		APITokenFile:     config.DefaultAPITokenPath(),
+		ApprovalWait:     90 * time.Second,
 	}
 }
 
@@ -967,6 +996,7 @@ func printUsage() {
 
 Usage:
   pico-personal version
+  pico-personal mcp
   pico-personal tool save_note|append_note|add_tags|manage_file|save_files (ARG_* environment)
   pico-personal tool read_note|find_file|search_content|current_datetime (ARG_* environment)
   pico-personal db migrate [--path PATH]
@@ -975,7 +1005,7 @@ Usage:
   pico-personal backup verify --input PATH
   pico-personal backup restore --input PATH --directory NEW_DIRECTORY
   pico-personal security init-key [--path PATH] [--key-id ID]
-  pico-personal hook [--db PATH] [--key-file PATH] [--key-id ID] [--context-tokens N] [--embedding-model PATH]
+  pico-personal hook [--managed-tools mcp|yaml] [--db PATH] [--key-file PATH] [--key-id ID] [--context-tokens N] [--embedding-model PATH]
   pico-personal capture status [--db PATH]
   pico-personal capture retry [--db PATH] [--key-file PATH] [--limit N] [--max-attempts N] [--requeue-failed]
   pico-personal credentials set --provider NAME --name ENV_NAME --from-env SOURCE_ENV

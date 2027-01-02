@@ -30,6 +30,7 @@ const (
 )
 
 type Server struct {
+	skills         skillDirectory
 	backups backupOperations
 	model embedding.Encoder
 	indexRequested chan struct{}
@@ -227,6 +228,10 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("PUT /api/v1/tasks/{id}", s.updateTask)
 	apiMux.HandleFunc("POST /api/v1/tasks/{id}/archive", s.archiveTask)
 	apiMux.HandleFunc("GET /api/v1/search", s.search)
+	apiMux.HandleFunc("POST /api/v1/search/private", s.privateSearch)
+	apiMux.HandleFunc("GET /api/v1/skills", s.skillsHandler)
+	apiMux.HandleFunc("GET /api/v1/skills/{name}", s.skillsHandler)
+	apiMux.HandleFunc("PUT /api/v1/skills/{name}", s.skillsHandler)
 	apiMux.HandleFunc("GET /api/v1/history", s.listInteractionHistory)
 	apiMux.HandleFunc("POST /api/v1/memories/pending", s.createPendingMemory)
 	apiMux.HandleFunc("GET /api/v1/memories/pending", s.listPendingMemories)
