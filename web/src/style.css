@@ -327,3 +327,32 @@ textarea { resize: vertical; line-height: 1.6; }
   .document-editor-footer .form-actions { width: 100%; }
   .document-editor-footer .form-actions .button { flex: 1; }
 }
+
+
+.history-intro { margin: -3px 0 18px; color: #8b9bb0; font-size: 10px; line-height: 1.65; }
+.history-list { display: flex; flex-direction: column; }
+.history-event { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 11px; }
+.history-event-rail { position: relative; display: flex; justify-content: center; }
+.history-event:not(:last-child) .history-event-rail::after {
+  content: ""; position: absolute; top: 13px; bottom: -4px; width: 1px; background: rgba(157,177,204,.16);
+}
+.history-event-dot { position: relative; z-index: 1; width: 7px; height: 7px; margin-top: 5px; border: 1px solid rgba(157,177,204,.55); border-radius: 50%; background: #26364a; }
+.history-event-user { border-color: #d9a474; background: #d9a474; }
+.history-event-assistant { border-color: #8cb7d7; background: #8cb7d7; }
+.history-event-body { min-width: 0; padding: 0 0 20px; }
+.history-event-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.history-event-heading > div:first-child { min-width: 0; }
+.history-event-heading strong { display: block; color: #dce4ee; font-size: 11px; font-weight: 650; }
+.history-event-heading span:not(.status) { display: block; margin-top: 4px; color: #78899e; font-size: 9px; }
+.history-event-meta { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+.history-event-meta time { color: #78899e; font: 9px ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; }
+.history-event-content {
+  margin: 9px 0 0; padding: 10px 12px; border: 1px solid rgba(157,177,204,.1);
+  border-radius: 9px; color: #bac7d6; background: rgba(8,15,25,.25);
+  font-size: 10px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.history-load-more { display: flex; justify-content: center; padding-top: 12px; border-top: 1px solid rgba(157,177,204,.09); }
+@media (max-width: 560px) {
+  .history-event-heading { flex-direction: column; gap: 6px; }
+  .history-event-meta { justify-content: flex-start; }
+}

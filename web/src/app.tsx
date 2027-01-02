@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { JSX } from "preact";
 
-type Section = "overview" | "documents" | "memories" | "tasks" | "search" | "audit";
+type Section = "overview" | "documents" | "memories" | "tasks" | "history" | "search" | "audit";
 
 type Health = {
   status: string;
@@ -78,6 +78,23 @@ type MemoryReviewRecord = {
   updated_at: string;
 };
 
+type InteractionHistoryEvent = {
+  id: string;
+  event_type: string;
+  actor: string;
+  content: string;
+  classification: "normal" | "sensitive";
+  channel: string;
+  created_at: string;
+};
+
+type InteractionHistoryPage = {
+  events: InteractionHistoryEvent[];
+  limit: number;
+  offset: number;
+  has_more: boolean;
+};
+
 type AuditPage = {
   entries: AuditEntry[];
   total: number;
@@ -98,6 +115,7 @@ const NAV_ITEMS: Array<{ id: Section; label: string; glyph: string }> = [
   { id: "documents", label: "Documentos", glyph: "▤" },
   { id: "memories", label: "Memórias", glyph: "◈" },
   { id: "tasks", label: "Tarefas", glyph: "✓" },
+  { id: "history", label: "Histórico", glyph: "◷" },
   { id: "search", label: "Pesquisa", glyph: "⌕" },
   { id: "audit", label: "Auditoria", glyph: "◎" },
 ];
@@ -511,6 +529,13 @@ function App(): JSX.Element {
               onNotice={setNotice}
             />
           )}
+          {section === "history" && (
+            <InteractionHistoryPage
+              token={token}
+              onError={setError}
+              onUnauthorized={logout}
+            />
+          )}
           {section === "audit" && (
             <AuditPage token={token} onError={setError} onUnauthorized={logout} />
           )}
@@ -530,6 +555,7 @@ function sectionSubtitle(section: Section): string {
     documents: "Notas e documentos armazenados localmente.",
     memories: "Revise candidatos antes de incorporá-los à memória confirmada.",
     tasks: "Acompanhe o trabalho pendente e registre novas tarefas.",
+    history: "Consulte mensagens e eventos registrados nas interações.",
     search: "Encontre informações em documentos, tarefas e anexos.",
     audit: "Acompanhe decisões de política e operações administrativas.",
   };
@@ -1138,6 +1164,142 @@ function MemoryReviewPage({
       </section>
     </div>
   );
+}
+
+function InteractionHistoryPage({
+  token,
+  onError,
+  onUnauthorized,
+}: {
+  token: string;
+  onError: (value: string) => void;
+  onUnauthorized: () => void;
+}): JSX.Element {
+  const pageSize = 50;
+  const [events, setEvents] = useState<InteractionHistoryEvent[]>([]);
+  const [nextOffset, setNextOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const loadFirstPage = async () => {
+    setBusy(true);
+    setNextOffset(0);
+    setHasMore(false);
+    onError("");
+    try {
+      const page = await api<InteractionHistoryPage>(
+        token,
+        `/api/v1/history?limit=${pageSize}&offset=0`,
+      );
+      setEvents(page.events);
+      setNextOffset(page.offset + page.limit);
+      setHasMore(page.has_more);
+    } catch (cause) {
+      if ((cause as APIError).status === 401) onUnauthorized();
+      else onError(cause instanceof Error ? cause.message : "Não foi possível carregar o histórico.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const loadOlder = async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    onError("");
+    try {
+      const page = await api<InteractionHistoryPage>(
+        token,
+        `/api/v1/history?limit=${pageSize}&offset=${nextOffset}`,
+      );
+      setEvents((current) => {
+        const seen = new Set(current.map((event) => event.id));
+        return [...current, ...page.events.filter((event) => !seen.has(event.id))];
+      });
+      setNextOffset(page.offset + page.limit);
+      setHasMore(page.has_more);
+    } catch (cause) {
+      if ((cause as APIError).status === 401) onUnauthorized();
+      else onError(cause instanceof Error ? cause.message : "Não foi possível carregar eventos anteriores.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  useEffect(() => { void loadFirstPage(); }, [token]);
+
+  return (
+    <div class="page-stack">
+      <section class="panel">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">REGISTRO DE INTERAÇÕES</span>
+            <h2>Linha do tempo</h2>
+          </div>
+          <button class="button button-quiet" type="button" onClick={() => void loadFirstPage()} disabled={busy || loadingMore}>
+            Atualizar
+          </button>
+        </div>
+        <p class="history-intro">
+          Mensagens e resumos de eventos aparecem em ordem cronológica inversa. Chamadas e resultados de ferramentas são mostrados apenas como eventos, sem expor argumentos ou resultados completos.
+        </p>
+        {busy ? <LoadingState /> : (
+          <>
+            {events.length === 0 ? (
+              <EmptyState
+                title={hasMore ? "Nenhum evento visível nesta página" : "Nenhuma interação registrada"}
+                detail={hasMore ? "Os registros desta página foram filtrados pelas regras de privacidade. Você ainda pode consultar páginas anteriores." : "As próximas interações capturadas aparecerão aqui."}
+              />
+            ) : (
+              <div class="history-list">
+                {events.map((event) => (
+                  <article class="history-event" key={event.id}>
+                    <div class="history-event-rail">
+                      <span class={event.actor === "user" ? "history-event-dot history-event-user" : event.actor === "assistant" ? "history-event-dot history-event-assistant" : "history-event-dot"} />
+                    </div>
+                    <div class="history-event-body">
+                      <div class="history-event-heading">
+                        <div>
+                          <strong>{historyEventLabel(event.event_type)}</strong>
+                          <span>{event.actor === "user" ? "Usuário" : event.actor === "assistant" ? "Assistente" : event.actor === "tool" ? "Ferramenta" : "Sistema"} · {event.channel}</span>
+                        </div>
+                        <div class="history-event-meta">
+                          {event.classification === "sensitive" && <span class="status status-warn">Sensível</span>}
+                          <time>{formatDate(event.created_at)}</time>
+                        </div>
+                      </div>
+                      {event.content && <p class="history-event-content">{event.content}</p>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+            {hasMore && (
+              <div class="history-load-more">
+                <button class="button button-quiet" type="button" onClick={() => void loadOlder()} disabled={loadingMore}>
+                  {loadingMore ? "Carregando..." : "Carregar eventos anteriores"}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function historyEventLabel(eventType: string): string {
+  const labels: Record<string, string> = {
+    user_message: "Mensagem recebida",
+    assistant_message: "Resposta do assistente",
+    tool_call: "Chamada de ferramenta",
+    tool_result: "Evento de ferramenta",
+    turn_started: "Turno iniciado",
+    turn_finished: "Turno finalizado",
+    runtime_event: "Evento de execução",
+    system_event: "Evento do sistema",
+  };
+  return labels[eventType] ?? "Interação";
 }
 
 function AuditPage({ token, onError, onUnauthorized }: { token: string; onError: (value: string) => void; onUnauthorized: () => void }): JSX.Element {

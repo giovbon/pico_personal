@@ -16,6 +16,7 @@ The first console increment includes:
 - overview counts and recent activity;
 - system health, including SQLite schema version and aggregate capture retry state;
 - owner-facing pending-memory review for normal and sensitive candidates, with policy-protected confirm/discard actions;
+- chronological interaction history with paginated messages and event summaries, excluding secret events and internal platform/conversation identifiers;
 - document listing, Markdown creation and explicit-save editing of existing documents (title, folder and full Markdown body);
 - task listing, creation and completion;
 - lexical search across documents, tasks and attachment metadata;

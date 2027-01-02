@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -238,5 +239,81 @@ func TestToolRunFTSIndexesOnlyNormalResults(t *testing.T) {
 	}
 	if plaintext.Valid || len(sealed) == 0 {
 		t.Fatalf("sensitive tool result plaintext=%v sealed=%d", plaintext.Valid, len(sealed))
+	}
+}
+
+
+func TestListInteractionEventReferencesPaginatesAndExcludesSecretEvents(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	conversationID := testConversation(t, db)
+	keyring := testKeyring(t)
+	base := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	events := []InteractionInput{
+		{ID: "history-normal-old", ConversationID: conversationID, TurnID: "turn-old", EventType: "user_message", Actor: "user", Content: "older normal", CreatedAt: base},
+		{ID: "history-sensitive", ConversationID: conversationID, TurnID: "turn-sensitive", EventType: "assistant_message", Actor: "assistant", Content: "sensitive history", Classification: "sensitive", CreatedAt: base.Add(time.Minute)},
+		{ID: "history-secret", ConversationID: conversationID, TurnID: "turn-secret", EventType: "user_message", Actor: "user", Content: "secret history", Classification: "secret", CreatedAt: base.Add(2 * time.Minute)},
+	}
+	for _, event := range events {
+		inserted, err := db.InsertInteractionEvent(ctx, event, keyring)
+		if err != nil || !inserted {
+			t.Fatalf("InsertInteractionEvent(%s) inserted=%v error=%v", event.ID, inserted, err)
+		}
+	}
+
+	first, hasMore, err := db.ListInteractionEventReferences(ctx, 1, 0)
+	if err != nil {
+		t.Fatalf("ListInteractionEventReferences(first page) error = %v", err)
+	}
+	if len(first) != 1 || first[0].ID != "history-sensitive" || first[0].Classification != "sensitive" || !hasMore {
+		t.Fatalf("first history page = %+v, hasMore=%v", first, hasMore)
+	}
+	second, hasMore, err := db.ListInteractionEventReferences(ctx, 1, 1)
+	if err != nil {
+		t.Fatalf("ListInteractionEventReferences(second page) error = %v", err)
+	}
+	if len(second) != 1 || second[0].ID != "history-normal-old" || hasMore {
+		t.Fatalf("second history page = %+v, hasMore=%v", second, hasMore)
+	}
+	empty, hasMore, err := db.ListInteractionEventReferences(ctx, 50, 0)
+	if err != nil {
+		t.Fatalf("ListInteractionEventReferences(all) error = %v", err)
+	}
+	if len(empty) != 2 || hasMore {
+		t.Fatalf("history references include secret events or pagination is wrong: %+v, hasMore=%v", empty, hasMore)
+	}
+}
+
+func TestGetInteractionEventDecryptsSensitiveAndNeverReturnsSecret(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	conversationID := testConversation(t, db)
+	keyring := testKeyring(t)
+	for _, event := range []InteractionInput{
+		{ID: "history-read-normal", ConversationID: conversationID, TurnID: "turn-1", EventType: "user_message", Actor: "user", Content: "normal event"},
+		{ID: "history-read-sensitive", ConversationID: conversationID, TurnID: "turn-2", EventType: "assistant_message", Actor: "assistant", Content: "sensitive@example.com", Classification: "sensitive"},
+		{ID: "history-read-secret", ConversationID: conversationID, TurnID: "turn-3", EventType: "user_message", Actor: "user", Content: "secret event", Classification: "secret"},
+	} {
+		if _, err := db.InsertInteractionEvent(ctx, event, keyring); err != nil {
+			t.Fatalf("InsertInteractionEvent(%s) error = %v", event.ID, err)
+		}
+	}
+
+	normal, err := db.GetInteractionEvent(ctx, "history-read-normal", nil)
+	if err != nil || normal.Content != "normal event" || normal.Channel != "telegram" {
+		t.Fatalf("normal interaction = %+v, error = %v", normal, err)
+	}
+	sensitive, err := db.GetInteractionEvent(ctx, "history-read-sensitive", keyring)
+	if err != nil || sensitive.Content != "sensitive@example.com" || sensitive.Classification != "sensitive" {
+		t.Fatalf("sensitive interaction = %+v, error = %v", sensitive, err)
+	}
+	if _, err := db.GetInteractionEvent(ctx, "history-read-sensitive", nil); err == nil {
+		t.Fatal("sensitive interaction was decrypted without a keyring")
+	}
+	if _, err := db.GetInteractionEvent(ctx, "history-read-secret", keyring); !errors.Is(err, ErrInteractionEventNotFound) {
+		t.Fatalf("secret interaction error = %v, want ErrInteractionEventNotFound", err)
+	}
+	if _, err := db.GetInteractionEvent(ctx, "missing-history-event", keyring); !errors.Is(err, ErrInteractionEventNotFound) {
+		t.Fatalf("missing interaction error = %v, want ErrInteractionEventNotFound", err)
 	}
 }
