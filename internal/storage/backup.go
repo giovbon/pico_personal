@@ -114,6 +114,23 @@ func (store *AttachmentStore) WriteSystemBackup(ctx context.Context, destination
 	}
 	defer snapshotDB.Close()
 
+	var snapshotSchemaVersion, snapshotMigrations int
+	if err := snapshotDB.QueryRowContext(ctx,
+		"SELECT COALESCE(MAX(version), 0), COUNT(*) FROM schema_migrations",
+	).Scan(&snapshotSchemaVersion, &snapshotMigrations); err != nil {
+		return SystemBackupSummary{}, fmt.Errorf("read schema state from SQLite snapshot: %w", err)
+	}
+	if snapshotSchemaVersion == 0 || snapshotMigrations == 0 {
+		return SystemBackupSummary{}, errors.New("SQLite snapshot is not initialized")
+	}
+	var quickCheck string
+	if err := snapshotDB.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&quickCheck); err != nil {
+		return SystemBackupSummary{}, fmt.Errorf("check SQLite snapshot integrity: %w", err)
+	}
+	if quickCheck != "ok" {
+		return SystemBackupSummary{}, fmt.Errorf("SQLite snapshot integrity check failed: %s", quickCheck)
+	}
+
 	rows, err := snapshotDB.QueryContext(ctx, "SELECT storage_key FROM attachments ORDER BY storage_key")
 	if err != nil {
 		return SystemBackupSummary{}, fmt.Errorf("read attachment inventory from snapshot: %w", err)
@@ -147,8 +164,8 @@ func (store *AttachmentStore) WriteSystemBackup(ctx context.Context, destination
 		Format: systemBackupFormat,
 		Version: systemBackupVersion,
 		CreatedAt: time.Now().UTC(),
-		SchemaVersion: status.CurrentVersion,
-		AppliedMigrations: status.AppliedMigrations,
+		SchemaVersion: snapshotSchemaVersion,
+		AppliedMigrations: snapshotMigrations,
 		Database: SystemBackupFile{Path: "database.sqlite"},
 		Attachments: make([]SystemBackupFile, 0, len(storageKeys)),
 	}
@@ -160,7 +177,7 @@ func (store *AttachmentStore) WriteSystemBackup(ctx context.Context, destination
 	summary := SystemBackupSummary{
 		Attachments: len(storageKeys),
 		Bytes: databaseEntry.SizeBytes,
-		SchemaVersion: status.CurrentVersion,
+		SchemaVersion: snapshotSchemaVersion,
 		CreatedAt: manifest.CreatedAt,
 	}
 
