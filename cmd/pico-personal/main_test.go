@@ -114,6 +114,31 @@ func TestBackupCreatePublishesPrivateArchiveWithoutOverwriting(t *testing.T) {
 	}
 }
 
+func TestBackupRejectsOutputThroughSymlinkIntoAttachmentDirectory(t *testing.T) {
+	root := t.TempDir()
+	attachments := filepath.Join(root, "attachments")
+	alias := filepath.Join(root, "external")
+	if err := os.MkdirAll(attachments, 0o700); err != nil {
+		t.Fatalf("create attachment directory: %v", err)
+	}
+	if err := os.Symlink(attachments, alias); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+	output := filepath.Join(alias, "backup.zip")
+	err := runBackup(context.Background(), []string{
+		"create",
+		"--db", filepath.Join(root, "not-created.db"),
+		"--attachments", attachments,
+		"--output", output,
+	})
+	if err == nil || !strings.Contains(err.Error(), "inside the attachment storage directory") {
+		t.Fatalf("runBackup() error = %v, want attachment-directory rejection", err)
+	}
+	if _, err := os.Lstat(filepath.Join(attachments, "backup.zip")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("backup was created inside attachment storage: %v", err)
+	}
+}
+
 func TestPathIsWithin(t *testing.T) {
 	root := filepath.Join(string(os.PathSeparator), "var", "lib", "pico-personal", "attachments")
 	tests := []struct {
