@@ -1,54 +1,54 @@
 # Local memory search
 
-In **Memórias**, choose **Nova memória**, enter a fact and select its classification. Choose **Enviar para revisão**, then **Confirmar memória**. Only confirmed, currently valid normal facts with agent access set to `allow` are searchable. The owner also needs `local_read` permission on each result. Sensitive facts are sealed and stay out of both indexes used for retrieval. Never enter credentials.
+In **Memórias**, choose **Nova memória**, enter a fact such as “Seguro do automóvel”, select normal classification, choose **Enviar para revisão**, then **Confirmar memória**. With Pititinga-1 installed, try “carro” in **Pesquisa** after indexing. Exact text search through SQLite FTS5 works during indexing.
 
-**Pesquisa** uses SQLite FTS5 by default. The optional model adds semantic matches for memories only. For example, with the Portuguese model below, a search for “carro” can find “Seguro do automóvel”. Indexing is asynchronous. Exact text works during indexing.
+Only confirmed, currently valid normal facts with agent access set to `allow` are searchable in the console. Each result requires owner `local_read` permission. Sensitive facts stay out of both search indexes. Never enter credentials.
 
-## Enable the Portuguese example
+## Install Pititinga-1
 
-The server makes no network requests for search or model installation. To use an existing local binary, set `PICO_PERSONAL_EMBEDDING_MODEL` to its path or pass `--embedding-model` to `api serve`. For a reproducible example, download [Portuguese BPEmb](https://bpemb.h-its.org/pt/) separately. Review the upstream terms for your deployment. This example uses the 25,000-entry, 100-dimensional word2vec binary.
+The default local encoder is [altomar-br/pititinga-1](https://huggingface.co/altomar-br/pititinga-1/tree/3049cbc5b064851de495418a5769fa16136401cd), a Brazilian Portuguese static model published under Apache-2.0. PicoPersonal runs the reference FP32 export in Go on CPU. The weights occupy 48 MiB per process plus tokenizer and runtime overhead. The repository and binary omit model files.
 
-Run from the repository root with Go and Node.js 22 or later installed.
+On Linux, run the installer once as the account that runs the API. It uses curl and GNU coreutils, downloads only the pinned tokenizer and weights over HTTPS, verifies both SHA-256 digests and publishes them together. Existing installations are verified in place. A mismatch stops installation and leaves existing files intact.
 
 ```sh
-set -eu
-dir="${XDG_DATA_HOME:-$HOME/.local/share}/pico-personal/models"
-mkdir -p "$dir"
-name=pt.wiki.bpe.vs25000.d100.w2v.bin
-curl -fLsS "https://bpemb.h-its.org/pt/$name.tar.gz" -o "$dir/$name.tar.gz"
-echo "a57d873c938651cd1e333bdd973c2d9a58c09b7c15f6b409797ac883ecb249f0  $dir/$name.tar.gz" | sha256sum -c -
-tar -xOzf "$dir/$name.tar.gz" "data/pt/$name" > "$dir/$name"
-export PICO_PERSONAL_EMBEDDING_MODEL="$dir/$name"
+./scripts/install-pititinga.sh
 (cd web && npm install && npm run build)
 go run ./cmd/pico-personal api serve
 ```
 
-The variable applies to the current shell. Configure it in the service environment for subsequent launches. Restart after changing files. If a configured model fails validation, the server logs a warning and continues with lexical search. Back up the model separately if you need to reproduce results after recovery.
+Restart existing processes after installation. In **Sistema → Pesquisa no painel**, check for **altomar-br/pititinga-1 · 384 dimensões** and enable semantic search. The API and the optional context hook never download files or call an embedding service. The hook remains disabled by default.
+
+- With `PICO_PERSONAL_EMBEDDING_MODEL` unset, both processes discover `$XDG_DATA_HOME/pico-personal/models/pititinga-1` or `~/.local/share/pico-personal/models/pititinga-1`.
+- For a different location, set the variable or `--embedding-model` to the directory containing `model.safetensors` and `tokenizer.json`. The CLI flag takes precedence.
+- **Migrating from BPEmb**. Remove the previous explicit model path from both service environments or point them at the new directory. An explicit word2vec binary still selects the legacy encoder. An explicitly empty variable or flag disables embeddings.
+- With no installation, search uses FTS5. A configured model that fails validation emits a warning and also falls back to FTS5. For offline hosts, copy both verified files from a trusted installation. Backups exclude model files.
 
 ## How it works
 
-- The immutable model reads little-endian binary word2vec data with UTF-8 tokens. Limits are one million entries, 4,096 dimensions and 512 MiB of vector payload. Budget extra memory for the vocabulary.
-- The encoder lowercases Unicode words, skips frequent Portuguese function words and averages unit word vectors from the topic and content. It normalizes the result. For BPEmb it uses exact word-initial entries (▁ prefix) only. It does not run a full subword tokenizer. Unknown words, synonyms outside the vocabulary and context-dependent meanings can reduce recall.
-- At startup, after normal confirmations and once per minute, a background worker looks for missing vectors in pages of 32. It rechecks content, classification, state and access at insertion. It skips records without known terms. There is no work in the PicoClaw hook.
-- SQLite stores normalized little-endian FP32 vectors under the encoder revision and SHA-256 of the model file. A new model triggers a fresh index. Previous versions stay on disk but are excluded from the query.
-- Memory search checks the same half-open validity interval in both retrieval paths. Prior versions remain available to historical storage queries. The web console uses the current time. A linear scan keeps the best cosine scores at or above 0.4. Reciprocal Rank Fusion combines these with FTS5 phrase matches using k = 60, up to three times the requested limit per list, capped at 100. Equal scores favor exact matches. The application checks the owner's read policy before returning any result.
-- Console search stays local. The separate [memory context hook](memory-context.md) requires explicit configuration before it can add facts to model requests.
+- The pinned Sururu-32k tokenizer preserves case and applies NFC normalization, the export's word and number splitting rules and byte-level BPE. The encoder pools raw token rows and normalizes the result to unit length. A zero vector falls back to lexical retrieval.
+- At startup, after normal confirmations and once per minute, an API worker finds missing vectors in pages of 32. It rechecks content, classification, state and access before writing. The hook only encodes queries.
+- SQLite identifies each vector by memory ID, model ID and version. The Pititinga version covers both files and the encoder revision. Existing embeddings remain on disk. The worker builds the new index automatically and queries use only matching vectors. Each 384-dimensional FP32 vector occupies 1,536 bytes before SQLite overhead.
+- Both retrieval paths apply the same validity interval. Console search keeps cosine scores of at least 0.25 for Pititinga and 0.40 for legacy word2vec. The optional [PicoClaw context hook](memory-context.md) retains a minimum of 0.40 for both encoders. Approval and disclosure rules still apply.
+- Reciprocal Rank Fusion combines semantic hits with FTS5 phrase matches using k = 60, up to three times the requested limit per list, capped at 100. Equal scores favor exact matches. The owner policy filters each result before display.
 
-## FP16 comparison
+## Reproducible checks
 
-With the example model loaded, run the following in another shell with the same model path.
+Run the following from the repository root after installation.
 
 ```sh
-PICO_BENCH_MODEL="$PICO_PERSONAL_EMBEDDING_MODEL" go test ./internal/embedding \
-  -run Portuguese -bench Portuguese -benchmem -count=1 -v
+export PICO_PITITINGA_TEST_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/pico-personal/models/pititinga-1"
+export PICO_BENCH_MODEL="$PICO_PITITINGA_TEST_DIR"
+go test ./internal/embedding ./internal/storage -run 'Pititinga|Sururu|Portuguese' -count=1 -v
+go test ./internal/embedding -run '^$' -bench Portuguese -benchmem -count=1
 ```
 
-The fixture pairs 16 short Portuguese queries with 16 synthetic personal notes. The benchmark scans all 16 notes for each of the 16 queries, using an FP32 query and float64 dot-product accumulation. Only stored vectors change precision. This isolates conversion and scoring costs, excluding SQLite, encoding, policy checks and FTS5.
+The reference tests check tokenizer IDs and normalized coordinates against Hugging Face tokenizers 0.22.2 and NumPy. The storage test checks reindexing, isolation from old vectors and the separate agent cutoff. The ordinary test suite works offline without the model.
 
-| Measurement | FP32 | FP16 |
-|---|---:|---:|
-| Bytes per 100-dimensional vector | 400 | 200 |
-| Expected top result meeting the 0.4 cutoff | 11/16 | 11/16 |
-| Time per 16-query batch, Linux amd64, AMD EPYC 9V45 | 13.4 µs | 79.8 µs |
+Both synthetic retrieval tests rank 16 notes using vectors alone. The table counts queries whose intended note ranked first, before and after the console cutoff. The single-word fixture informed the provisional 0.25 cutoff. With the original 0.40 cutoff, no correct single-word result from Pititinga passed. The question fixture uses separate synthetic notes. Neither fixture measures full hybrid search or performance on personal data.
 
-Both formats ranked the same note first in all 16 cases. The largest change in the top score was 0.0000451. Removing common Portuguese function words improved the result from 7 to 11 hits on this same fixture, so this is a development check with no independent quality estimate. FP32 remains the default. A larger held-out corpus and measurements on the target ARM64 device are needed before changing precision.
+| Encoder | Single words | Single words after cutoff | Questions | Questions after cutoff |
+|---|---:|---:|---:|---:|
+| Pititinga-1 FP32 | 9/16 | 4/16 | 14/16 | 14/16 |
+| BPEmb pt 25k 100d | 12/16 | 11/16 | 10/16 | 10/16 |
+
+For Pititinga, converting only stored vectors to FP16 preserved all 16 first-place rankings on the single-word fixture. The maximum top-score change was 0.0000213. On Linux amd64 (AMD EPYC 9V45), one batch of 16 queries against 16 notes took about 52 µs with FP32 and 304 µs with FP16 converted during scoring. These measurements exclude tokenization, SQLite, policy and FTS5. FP32 remains the storage format. A larger held-out corpus and measurements on the target ARM64 device are still needed.

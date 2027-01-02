@@ -12,6 +12,7 @@ type systemResponse struct {
 	Schema          int                     `json:"schema_version"`
 	Migrations      int                     `json:"applied_migrations"`
 	DatabaseBytes   int64                   `json:"database_bytes"`
+	ModelID         string                  `json:"model_id,omitempty"`
 	ModelDimensions int                     `json:"model_dimensions"`
 }
 
@@ -40,6 +41,7 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 	}
 	response := systemResponse{Settings: settings, Schema: status.CurrentVersion, Migrations: status.AppliedMigrations, DatabaseBytes: size}
 	if s.model != nil {
+		response.ModelID = s.model.ID()
 		response.ModelDimensions = s.model.Dimensions()
 	}
 	writeJSON(w, http.StatusOK, response)

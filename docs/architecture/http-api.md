@@ -42,7 +42,7 @@ The browser shell at `/` and its static assets are served without a token so the
 | Method | Path | Behavior |
 |---|---|---|
 | GET | `/api/v1/health` | Authenticated SQLite migration and capture-queue health status |
-| GET | `/api/v1/system` | Search preferences, model dimensions (0 if absent), logical database size and migration status |
+| GET | `/api/v1/system` | Search preferences, model ID when loaded, dimensions (0 if absent), logical database size and migration status |
 | PUT | `/api/v1/system/settings` | Replace both `search_limit` (1–100) and `hybrid_search` (boolean) |
 | POST | `/api/v1/system/check` | Return `ok` after SQLite quick and foreign key checks |
 | GET | `/api/v1/backups` | List permitted managed archives by name, size and modification time, newest first |

@@ -45,7 +45,7 @@ func (db *DB) IndexMemories(ctx context.Context, model *embedding.Model) (int, e
 			FROM memories m WHERE `+indexableMemory+` AND m.id > ?
 			AND NOT EXISTS (SELECT 1 FROM memory_embeddings e WHERE e.memory_id=m.id
 				AND e.model_id=? AND e.model_version=?)
-			ORDER BY m.id LIMIT 32`, after, embedding.ID, model.Version())
+			ORDER BY m.id LIMIT 32`, after, model.ID(), model.Version())
 		if err != nil {
 			return indexed, err
 		}
@@ -70,7 +70,7 @@ func (db *DB) IndexMemories(ctx context.Context, model *embedding.Model) (int, e
 				return indexed, err
 			}
 			after = src.id
-			v := model.Embed(src.topic + " " + src.content)
+			v := model.Embed(strings.TrimSpace(src.topic + " " + src.content))
 			if v == nil {
 				continue
 			}
@@ -84,7 +84,7 @@ func (db *DB) IndexMemories(ctx context.Context, model *embedding.Model) (int, e
 				SELECT m.id,?,?,?,'fp32',1,?,? FROM memories m WHERE m.id=? AND `+indexableMemory+`
 				AND coalesce(m.topic,'')=? AND coalesce(m.content,'')=?
 				ON CONFLICT(memory_id,model_id,model_version) DO NOTHING`,
-				embedding.ID, model.Version(), len(v), data, time.Now().UTC().Format(time.RFC3339Nano), src.id, src.topic, src.content)
+				model.ID(), model.Version(), len(v), data, time.Now().UTC().Format(time.RFC3339Nano), src.id, src.topic, src.content)
 			if err != nil {
 				return indexed, err
 			}
@@ -125,13 +125,13 @@ func similarity(query []float32, raw []byte) float64 {
 	return dot
 }
 
-func (db *DB) nearestMemories(ctx context.Context, model *embedding.Model, query []float32, at time.Time, limit int) ([]scoredMemory, error) {
+func (db *DB) nearestMemories(ctx context.Context, model *embedding.Model, query []float32, at time.Time, limit int, cutoff float64) ([]scoredMemory, error) {
 	rows, err := db.sql.QueryContext(ctx, `
 		SELECT m.id, e.vector FROM memory_embeddings e
 		JOIN memories m ON m.id=e.memory_id
 		WHERE e.model_id=? AND e.model_version=? AND e.dimensions=?
 			AND e.vector_format='fp32' AND e.normalized=1 AND `+validMemory,
-		embedding.ID, model.Version(), len(query), memoryInstant(at))
+		model.ID(), model.Version(), len(query), memoryInstant(at))
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +144,7 @@ func (db *DB) nearestMemories(ctx context.Context, model *embedding.Model, query
 			return nil, err
 		}
 		hit.score = similarity(query, raw)
-		if hit.score < 0.4 {
+		if hit.score < cutoff {
 			continue
 		}
 		pos := sort.Search(len(best), func(i int) bool { return higher(hit, best[i]) })
@@ -204,7 +204,7 @@ func (db *DB) SearchHybridMemoriesAt(ctx context.Context, query string, at time.
 	if err != nil {
 		return nil, err
 	}
-	return db.combineMemories(ctx, query, at, limit, depth, model, lexical)
+	return db.combineMemories(ctx, query, at, limit, depth, model, lexical, model.OwnerCutoff())
 }
 
 // SearchContextMemoriesAt accepts natural questions. Match individual quoted
@@ -225,7 +225,7 @@ func (db *DB) SearchContextMemoriesAt(ctx context.Context, query string, at time
 			continue
 		}
 		if !seen[word] && len(word) <= 128 {
-			terms = append(terms, "\""+word+"\"")
+			terms = append(terms, word)
 			seen[word] = true
 			if len(terms) == maxTerms {
 				break
@@ -236,21 +236,21 @@ func (db *DB) SearchContextMemoriesAt(ctx context.Context, query string, at time
 		return nil, nil
 	}
 	const limit = 16
-	fts := strings.Join(terms, " OR ")
+	fts := `"` + strings.Join(terms, `" OR "`) + `"`
 	lexical, err := db.searchMemoryFTS(ctx, fts, at, limit)
 	if err != nil || model == nil {
 		return lexical, err
 	}
-	return db.combineMemories(ctx, strings.Join(terms, " "), at, limit, limit, model, lexical)
+	return db.combineMemories(ctx, strings.Join(terms, " "), at, limit, limit, model, lexical, 0.4)
 }
 
-func (db *DB) combineMemories(ctx context.Context, query string, at time.Time, limit, depth int, model *embedding.Model, lexical []MemoryRecord) ([]MemoryRecord, error) {
+func (db *DB) combineMemories(ctx context.Context, query string, at time.Time, limit, depth int, model *embedding.Model, lexical []MemoryRecord, cutoff float64) ([]MemoryRecord, error) {
 	fallback := lexical[:min(limit, len(lexical))]
 	v := model.Embed(query)
 	if v == nil {
 		return fallback, nil
 	}
-	semantic, err := db.nearestMemories(ctx, model, v, at, depth)
+	semantic, err := db.nearestMemories(ctx, model, v, at, depth, cutoff)
 	if err != nil {
 		return nil, err
 	}

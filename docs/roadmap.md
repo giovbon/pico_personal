@@ -32,7 +32,7 @@
 
 - [x] Implement pending/confirmed/discarded/superseded memory lifecycle with provenance and validity periods.
 - [x] Implement FTS5 search for current and as-of normal memories.
-- [x] Integrate optional [local embedding generation](architecture/memory-search.md) for eligible memories.
+- [x] Integrate [local Pititinga-1 embeddings](architecture/memory-search.md) for eligible memories with verified weights, tokenizer checks and automatic reindexing.
 - [x] Benchmark FP16 versus FP32 on a synthetic Portuguese fixture and compare retrieval quality.
 - [ ] Validate precision and retrieval on a larger held-out corpus and target ARM64 hardware.
 - [x] Combine lexical and semantic memory rankings with temporal filters and expose results in authenticated search.

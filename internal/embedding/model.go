@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode"
@@ -18,20 +19,42 @@ import (
 )
 
 // ID includes the pooling/tokenization revision. Changes require re-indexing.
-const ID = "word2vec-mean-v1"
+const word2vecID = "word2vec-mean-v1"
 
 type Model struct {
+	id         string
+	piti       *pititinga
 	version    string
 	dimensions int
 	words      map[string][]float32
 	prefix     string
 }
 
+func (m *Model) ID() string      { return m.id }
 func (m *Model) Version() string { return m.version }
 func (m *Model) Dimensions() int { return m.dimensions }
 
-// Load reads a local word2vec binary file (little-endian float32).
+// OwnerCutoff is for console retrieval only. Agent context keeps its own
+// stricter minimum regardless of the loaded model.
+func (m *Model) OwnerCutoff() float64 {
+	if m.id == PititingaID {
+		return 0.25
+	}
+	return 0.4
+}
+
+// Load accepts a local Pititinga-1 directory or a legacy word2vec binary.
 func Load(path string) (*Model, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return loadPititinga(path)
+	}
+	if filepath.Base(path) == "model.safetensors" {
+		return loadPititinga(filepath.Dir(path))
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -59,7 +82,7 @@ func Read(input io.Reader) (*Model, error) {
 	if err != nil || dim < 1 || dim > 4096 || int64(count)*int64(dim) > 128<<20 {
 		return nil, errors.New("invalid or oversized word2vec model")
 	}
-	m := &Model{dimensions: dim, words: make(map[string][]float32)}
+	m := &Model{id: word2vecID, dimensions: dim, words: make(map[string][]float32)}
 	raw := make([]byte, 4*dim)
 	for i := 0; i < count; i++ {
 		token, err := r.ReadSlice(' ')
@@ -113,10 +136,11 @@ func normalize(v []float32) bool {
 	return true
 }
 
-// Embed averages known word directions and returns a unit vector. For
-// SentencePiece vocabularies use only exact word-initial entries, never
-// continuation fragments. Unknown input falls back to lexical retrieval.
+// Embed returns a unit vector or nil for lexical fallback.
 func (m *Model) Embed(text string) []float32 {
+	if m.piti != nil {
+		return m.piti.embed(text)
+	}
 	sum := make([]float32, m.dimensions)
 	for word := range strings.FieldsFuncSeq(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }) {
 		// Common Portuguese function words otherwise dominate short notes.

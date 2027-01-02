@@ -39,7 +39,7 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg := Config{
-		EmbeddingModelPath:       os.Getenv("PICO_PERSONAL_EMBEDDING_MODEL"),
+		EmbeddingModelPath:       embeddingPath(),
 		DatabasePath:             envOr("PICO_PERSONAL_DB", DefaultDatabasePath()),
 		MasterKeyPath:            envOr("PICO_PERSONAL_KEY_FILE", DefaultMasterKeyPath()),
 		MasterKeyID:              envOr("PICO_PERSONAL_KEY_ID", "local-v1"),
@@ -103,6 +103,18 @@ func NewLogger(output io.Writer, settings Logging) *slog.Logger {
 		return slog.New(slog.NewJSONHandler(output, options))
 	}
 	return slog.New(slog.NewTextHandler(output, options))
+}
+
+// An explicit empty override disables discovery, including on the hook.
+func embeddingPath() string {
+	if path, ok := os.LookupEnv("PICO_PERSONAL_EMBEDDING_MODEL"); ok {
+		return path
+	}
+	dir := filepath.Join(dataDirectory(), "models", "pititinga-1")
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	return dir
 }
 
 func DefaultDatabasePath() string {

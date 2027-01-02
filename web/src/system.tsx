@@ -8,6 +8,7 @@ type SystemInfo = {
   schema_version: number;
   applied_migrations: number;
   database_bytes: number;
+  model_id?: string;
   model_dimensions: number;
 };
 type Archive = { name: string; modified: string; bytes: number };
@@ -165,7 +166,7 @@ export function SystemPage({ token, refreshKey, onUnauthorized, onSaved }: Props
                 onInput={(event) => setDraft({ ...draft, search_limit: event.currentTarget.valueAsNumber || 0 })} />
             </label>
             <label class="system-row">
-              <span>Busca semântica em memórias<small>{info.model_dimensions ? `Modelo local · ${info.model_dimensions} dimensões` : "Sem modelo local, a busca usa palavras."}</small></span>
+              <span>Busca semântica em memórias<small>{info.model_dimensions ? `${info.model_id || "Modelo local"} · ${info.model_dimensions} dimensões` : "Sem modelo local, a busca usa palavras."}</small></span>
               <input type="checkbox" role="switch" checked={draft.hybrid_search} disabled={locked}
                 onChange={(event) => setDraft({ ...draft, hybrid_search: event.currentTarget.checked })} />
             </label>

@@ -299,7 +299,7 @@ func runHook(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("hook", flag.ContinueOnError)
 	settings := currentConfig()
 	budget := flags.Int("context-tokens", settings.ContextTokens, "memory context token budget (0 disables enrichment)")
-	modelPath := flags.String("embedding-model", settings.EmbeddingModelPath, "local word2vec binary file for memory context")
+	modelPath := flags.String("embedding-model", settings.EmbeddingModelPath, "local Pititinga-1 directory or word2vec file for memory context")
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
 	keyID := flags.String("key-id", defaultMasterKeyID(), "master key identifier")
@@ -776,7 +776,7 @@ func runAPI(ctx context.Context, args []string) error {
 		return errors.New("expected api command: serve")
 	}
 	flags := flag.NewFlagSet("api serve", flag.ContinueOnError)
-	modelPath := flags.String("embedding-model", currentConfig().EmbeddingModelPath, "local word2vec binary file for memory search")
+	modelPath := flags.String("embedding-model", currentConfig().EmbeddingModelPath, "local Pititinga-1 directory or word2vec file for memory search")
 	listenAddress := flags.String("listen", defaultAPIListenAddress(), "HTTP listen address (loopback by default)")
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
@@ -986,7 +986,7 @@ Environment:
   PICO_PERSONAL_KEY_FILE Master key file path (optional)
   XDG_CONFIG_HOME    Base directory for configuration
   PICO_PERSONAL_CONTEXT_TOKENS Memory context budget (0 disables enrichment)
-  PICO_PERSONAL_EMBEDDING_MODEL Optional local word2vec file for search and context
+  PICO_PERSONAL_EMBEDDING_MODEL Local Pititinga-1 directory or word2vec file (empty disables embeddings)
   PICO_PERSONAL_APPROVAL_WAIT Maximum hook wait (default 90s)
   PICO_PERSONAL_TELEGRAM_APPROVAL_BOT_TOKEN Dedicated Telegram approval bot token
   PICO_PERSONAL_TELEGRAM_OWNER_ID Numeric Telegram owner user ID
