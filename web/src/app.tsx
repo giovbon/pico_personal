@@ -6,6 +6,19 @@ type Section = "overview" | "documents" | "tasks" | "search" | "audit";
 type Health = {
   status: string;
   service: string;
+  database: {
+    status: string;
+    schema_version: number;
+    applied_migrations: number;
+  };
+  capture: {
+    pending: number;
+    retrying: number;
+    failed: number;
+    resolved: number;
+    oldest_pending_at?: string;
+    last_failure_at?: string;
+  };
 };
 
 type DocumentRecord = {
@@ -436,6 +449,7 @@ function App(): JSX.Element {
 
           {section === "overview" && (
             <Overview
+              health={health}
               documents={documents}
               tasks={pendingTasks}
               audit={audit?.entries ?? []}
@@ -496,6 +510,7 @@ function sectionSubtitle(section: Section): string {
 }
 
 function Overview({
+  health,
   documents,
   tasks,
   audit,
@@ -504,6 +519,7 @@ function Overview({
   onComplete,
   working,
 }: {
+  health: Health | null;
   documents: DocumentRecord[];
   tasks: TaskRecord[];
   audit: AuditEntry[];
@@ -519,6 +535,27 @@ function Overview({
         <MetricCard label="Documentos" value={loading ? "—" : documents.length.toString()} caption="Notas armazenadas" glyph="▤" />
         <MetricCard label="Tarefas abertas" value={loading ? "—" : tasks.length.toString()} caption="Aguardando conclusão" glyph="✓" />
         <MetricCard label="Eventos recentes" value={loading ? "—" : audit.length.toString()} caption="Registros de auditoria" glyph="◎" />
+      </section>
+
+      <section class="metric-grid">
+        <MetricCard
+          label="Estado do sistema"
+          value={health ? (health.status === "ok" ? "OK" : "Atenção") : "—"}
+          caption={health ? "API e verificações locais" : "Aguardando verificação"}
+          glyph="◎"
+        />
+        <MetricCard
+          label="Banco SQLite"
+          value={health?.database.status === "ok" ? `v${health.database.schema_version}` : "—"}
+          caption={health ? `${health.database.applied_migrations} migrações aplicadas` : "Estado indisponível"}
+          glyph="DB"
+        />
+        <MetricCard
+          label="Fila de captura"
+          value={health ? `${health.capture.pending} / ${health.capture.retrying} / ${health.capture.failed}` : "—"}
+          caption="Pendentes / em retry / falhas finais"
+          glyph="↻"
+        />
       </section>
 
       <section class="panel panel-large">
