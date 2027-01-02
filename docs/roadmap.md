@@ -36,7 +36,7 @@
 - [ ] Benchmark FP16 versus FP32 and compare retrieval quality.
 - [ ] Implement hybrid ranking and extend temporal retrieval to policy-scoped context assembly.
 - [ ] Implement bounded context assembly and per-turn reuse.
-- [x] Add pending-memory review API; owner-facing review UI remains in Milestone 5.
+- [x] Add pending-memory review API and owner-facing review UI with policy enforcement.
 
 ## Milestone 4 — Privacy and tools
 
@@ -54,7 +54,8 @@
 - [x] Add a loopback-first authenticated Go HTTP API for documents, tasks, search, daily logs and attachments; enforce owner policy and audit decisions.
 - [ ] Reuse appropriate PicoClaw launcher/backend capabilities.
 - [x] Build an initial Preact + TypeScript console with Vite (overview, documents, tasks, search and audit).
-- [ ] Add configuration, memory, history, full document editing and database administration views.
+- [ ] Add configuration, history, full document editing and database administration views.
+- [x] Add owner-facing pending-memory review queue with policy-protected confirm/discard actions.
 - [x] Add initial lexical search view to the owner console.
 - [ ] Add search across permitted data and admin-only encrypted search.
 - [x] Add authenticated system-health status for SQLite migrations and capture retry queue, surfaced in the owner dashboard.
