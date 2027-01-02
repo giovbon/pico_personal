@@ -474,10 +474,15 @@ function App(): JSX.Element {
           )}
           {section === "documents" && (
             <DocumentsPage
+              token={token}
               documents={documents}
               loading={loading}
               working={working}
               onCreate={createDocument}
+              onError={setError}
+              onUnauthorized={logout}
+              onNotice={setNotice}
+              onSaved={() => refresh(false)}
             />
           )}
           {section === "tasks" && (
@@ -653,20 +658,36 @@ function MetricCard({ label, value, caption, glyph }: { label: string; value: st
 }
 
 function DocumentsPage({
+  token,
   documents,
   loading,
   working,
   onCreate,
+  onError,
+  onUnauthorized,
+  onNotice,
+  onSaved,
 }: {
+  token: string;
   documents: DocumentRecord[];
   loading: boolean;
   working: boolean;
   onCreate: (title: string, folder: string, content: string) => Promise<boolean>;
+  onError: (value: string) => void;
+  onUnauthorized: () => void;
+  onNotice: (value: string) => void;
+  onSaved: () => void;
 }): JSX.Element {
   const [showForm, setShowForm] = useState(false);
   const [title, setTitle] = useState("");
   const [folder, setFolder] = useState("inbox");
   const [content, setContent] = useState("");
+  const [selectedDocument, setSelectedDocument] = useState<DocumentRecord | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editFolder, setEditFolder] = useState("");
+  const [editContent, setEditContent] = useState("");
+  const [loadingDocument, setLoadingDocument] = useState(false);
+  const [savingDocument, setSavingDocument] = useState(false);
 
   const submit = async (event: Event) => {
     event.preventDefault();
@@ -674,9 +695,134 @@ function DocumentsPage({
     const saved = await onCreate(title.trim(), folder.trim(), content);
     if (!saved) return;
     setTitle("");
+    setFolder("inbox");
     setContent("");
     setShowForm(false);
   };
+
+  const openDocument = async (document: DocumentRecord) => {
+    setLoadingDocument(true);
+    onError("");
+    try {
+      const loaded = await api<DocumentRecord>(
+        token,
+        `/api/v1/documents/${encodeURIComponent(document.id)}`,
+      );
+      setSelectedDocument(loaded);
+      setEditTitle(loaded.title);
+      setEditFolder(loaded.folder);
+      setEditContent(loaded.content);
+      setShowForm(false);
+    } catch (cause) {
+      if ((cause as APIError).status === 401) onUnauthorized();
+      else onError(cause instanceof Error ? cause.message : "Não foi possível abrir o documento.");
+    } finally {
+      setLoadingDocument(false);
+    }
+  };
+
+  const hasUnsavedChanges = selectedDocument !== null && (
+    editTitle !== selectedDocument.title ||
+    editFolder !== selectedDocument.folder ||
+    editContent !== selectedDocument.content
+  );
+
+  const closeEditor = () => {
+    if (hasUnsavedChanges && !window.confirm("Descartar as alterações que ainda não foram salvas?")) {
+      return;
+    }
+    setSelectedDocument(null);
+    setEditTitle("");
+    setEditFolder("");
+    setEditContent("");
+    onError("");
+  };
+
+  const saveDocument = async (event: Event) => {
+    event.preventDefault();
+    if (!selectedDocument || !editTitle.trim()) return;
+    setSavingDocument(true);
+    onError("");
+    try {
+      const updated = await api<DocumentRecord>(
+        token,
+        `/api/v1/documents/${encodeURIComponent(selectedDocument.id)}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            title: editTitle.trim(),
+            folder: editFolder.trim(),
+            content: editContent,
+            classification: selectedDocument.classification,
+          }),
+        },
+      );
+      setSelectedDocument(updated);
+      setEditTitle(updated.title);
+      setEditFolder(updated.folder);
+      setEditContent(updated.content);
+      onNotice("Documento salvo.");
+      onSaved();
+    } catch (cause) {
+      if ((cause as APIError).status === 401) onUnauthorized();
+      else onError(cause instanceof Error ? cause.message : "Não foi possível salvar o documento.");
+    } finally {
+      setSavingDocument(false);
+    }
+  };
+
+  if (selectedDocument) {
+    return (
+      <div class="page-stack">
+        <section class="panel">
+          <div class="panel-heading document-editor-heading">
+            <div>
+              <span class="eyebrow">EDITOR MARKDOWN · {selectedDocument.classification.toUpperCase()}</span>
+              <h2>Editar documento</h2>
+            </div>
+            <button class="button button-quiet" type="button" onClick={closeEditor} disabled={savingDocument}>
+              Voltar à lista
+            </button>
+          </div>
+          <form class="create-form document-editor-form" onSubmit={(event) => void saveDocument(event)}>
+            <div class="form-grid">
+              <label>
+                Título
+                <input value={editTitle} onInput={(event) => setEditTitle(event.currentTarget.value)} required />
+              </label>
+              <label>
+                Pasta
+                <input value={editFolder} onInput={(event) => setEditFolder(event.currentTarget.value)} placeholder="inbox" />
+              </label>
+            </div>
+            <label>
+              Conteúdo Markdown
+              <textarea
+                class="document-editor-content"
+                rows={18}
+                value={editContent}
+                onInput={(event) => setEditContent(event.currentTarget.value)}
+                placeholder="Escreva seu documento em Markdown..."
+              />
+            </label>
+            <div class="document-editor-footer">
+              <span class="document-editor-state">
+                {hasUnsavedChanges ? "Alterações não salvas" : `Última atualização: ${formatDate(selectedDocument.updated_at)}`}
+              </span>
+              <div class="form-actions">
+                <button class="button button-quiet" type="button" onClick={closeEditor} disabled={savingDocument}>
+                  Cancelar
+                </button>
+                <button class="button button-primary" type="submit" disabled={savingDocument || !editTitle.trim() || !hasUnsavedChanges}>
+                  {savingDocument ? "Salvando..." : "Salvar alterações"}
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div class="page-stack">
@@ -705,17 +851,25 @@ function DocumentsPage({
         ) : (
           <div class="document-list">
             {documents.map((document) => (
-              <div class="document-row document-row-expanded" key={document.id}>
+              <button
+                class="document-row document-row-expanded document-row-button"
+                type="button"
+                key={document.id}
+                onClick={() => void openDocument(document)}
+                disabled={loadingDocument}
+              >
                 <div class="document-icon">MD</div>
                 <div class="document-main">
                   <strong>{document.title}</strong>
                   <span>{document.folder || "Sem pasta"} · {document.classification}</span>
                 </div>
                 <time>{formatDate(document.updated_at)}</time>
-              </div>
+                <span class="document-open-mark" aria-hidden="true">→</span>
+              </button>
             ))}
           </div>
         )}
+        {loadingDocument && <div class="loading-state"><span class="spinner" /> Abrindo documento...</div>}
       </section>
     </div>
   );
