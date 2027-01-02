@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,21 +47,25 @@ func RestoreSystemBackup(ctx context.Context, archivePath, destination string) (
 	if archiveInfo.Mode()&os.ModeSymlink != 0 || !archiveInfo.Mode().IsRegular() {
 		return SystemBackupRestoreSummary{}, errors.New("backup archive must be a regular file, not a symbolic link")
 	}
-	archive, err := zip.OpenReader(archivePath)
+	archiveFile, err := os.Open(archivePath)
 	if err != nil {
 		return SystemBackupRestoreSummary{}, fmt.Errorf("reopen verified backup archive: %w", err)
 	}
-	defer archive.Close()
-	openedInfo, err := archive.File.Stat()
+	defer archiveFile.Close()
+	openedInfo, err := archiveFile.Stat()
 	if err != nil {
 		return SystemBackupRestoreSummary{}, fmt.Errorf("inspect opened backup archive: %w", err)
 	}
 	if !os.SameFile(archiveInfo, openedInfo) {
 		return SystemBackupRestoreSummary{}, errors.New("backup archive changed between verification and restore")
 	}
+	archiveReader, err := zip.NewReader(archiveFile, openedInfo.Size())
+	if err != nil {
+		return SystemBackupRestoreSummary{}, fmt.Errorf("reopen verified backup ZIP: %w", err)
+	}
 
-	zipFiles := make(map[string]*zip.File, len(archive.File.File))
-	for _, file := range archive.File.File {
+	zipFiles := make(map[string]*zip.File, len(archiveReader.File))
+	for _, file := range archiveReader.File {
 		if err := validateSystemBackupZipPath(file.Name); err != nil {
 			return SystemBackupRestoreSummary{}, err
 		}
