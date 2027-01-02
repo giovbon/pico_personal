@@ -36,8 +36,9 @@
 - [x] Benchmark FP16 versus FP32 on a synthetic Portuguese fixture and compare retrieval quality.
 - [ ] Validate precision and retrieval on a larger held-out corpus and target ARM64 hardware.
 - [x] Combine lexical and semantic memory rankings with temporal filters and expose results in authenticated search.
-- [ ] Extend temporal retrieval to policy-scoped agent context assembly.
-- [ ] Implement bounded context assembly and per-turn reuse.
+- [x] Extend temporal retrieval to [policy-scoped agent context assembly](architecture/memory-context.md).
+- [x] Implement bounded context assembly and per-turn reuse.
+- [ ] Verify the opt-in hook with the deployed PicoClaw version and a live owner Telegram conversation.
 - [x] Allow authenticated owners to submit normal or sensitive facts for review.
 - [x] Add pending-memory review API and owner-facing review UI with policy enforcement.
 

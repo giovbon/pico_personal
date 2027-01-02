@@ -118,6 +118,13 @@ func NewEngine(db *storage.DB) (*Engine, error) {
 	return &Engine{store: db, now: time.Now}, nil
 }
 
+// ResourceRef keeps identifiers opaque and consistent across the owner API
+// and the agent's per-record policy checks.
+func ResourceRef(id string) string {
+	digest := sha256.Sum256([]byte(id))
+	return "r." + hex.EncodeToString(digest[:16])
+}
+
 // ComputeOperationDigest returns a SHA-256 digest of canonical operation bytes.
 // Callers should serialize arguments deterministically before calculating it.
 func ComputeOperationDigest(canonicalOperation []byte) string {

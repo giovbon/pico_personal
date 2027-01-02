@@ -204,6 +204,47 @@ func (db *DB) SearchHybridMemoriesAt(ctx context.Context, query string, at time.
 	if err != nil {
 		return nil, err
 	}
+	return db.combineMemories(ctx, query, at, limit, depth, model, lexical)
+}
+
+// SearchContextMemoriesAt accepts natural questions. Match individual quoted
+// terms instead of requiring the entire question to appear verbatim.
+func (db *DB) SearchContextMemoriesAt(ctx context.Context, query string, at time.Time, model *embedding.Model) ([]MemoryRecord, error) {
+	if at.IsZero() {
+		return nil, errors.New("memory search timestamp is required")
+	}
+	const maxTerms = 12
+	terms := make([]string, 0, maxTerms)
+	seen := make(map[string]bool)
+	for _, word := range searchWordPattern.FindAllString(strings.ToLower(query), -1) {
+		switch word {
+		case "a", "à", "o", "as", "os", "um", "uma", "de", "do", "da", "dos", "das",
+			"em", "no", "na", "nos", "nas", "por", "para", "com", "e", "meu", "minha", "meus", "minhas",
+			"eu", "me", "que", "qual", "quais", "quanto", "onde", "quando", "quem", "como", "é", "era", "foi", "está", "são", "sobre", "lembra", "você",
+			"the", "my", "is", "what", "how", "when", "where", "of", "in", "to", "i", "and", "are":
+			continue
+		}
+		if !seen[word] && len(word) <= 128 {
+			terms = append(terms, "\""+word+"\"")
+			seen[word] = true
+			if len(terms) == maxTerms {
+				break
+			}
+		}
+	}
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	const limit = 16
+	fts := strings.Join(terms, " OR ")
+	lexical, err := db.searchMemoryFTS(ctx, fts, at, limit)
+	if err != nil || model == nil {
+		return lexical, err
+	}
+	return db.combineMemories(ctx, strings.Join(terms, " "), at, limit, limit, model, lexical)
+}
+
+func (db *DB) combineMemories(ctx context.Context, query string, at time.Time, limit, depth int, model *embedding.Model, lexical []MemoryRecord) ([]MemoryRecord, error) {
 	fallback := lexical[:min(limit, len(lexical))]
 	v := model.Embed(query)
 	if v == nil {
@@ -218,7 +259,19 @@ func (db *DB) SearchHybridMemoriesAt(ctx context.Context, query string, at time.
 	}
 
 	// Recheck access and validity after ranking. Fetch only the winning records.
-	ids, err := json.Marshal(fuse(lexical, semantic, limit))
+	return db.EligibleMemoriesAt(ctx, fuse(lexical, semantic, limit), at)
+}
+
+// EligibleMemoriesAt reloads a bounded ranking, including after a cache hit.
+// Revocation and validity transitions take effect on the next model call.
+func (db *DB) EligibleMemoriesAt(ctx context.Context, ranked []string, at time.Time) ([]MemoryRecord, error) {
+	if len(ranked) == 0 {
+		return nil, nil
+	}
+	if len(ranked) > 100 || at.IsZero() {
+		return nil, errors.New("invalid ranked memory request")
+	}
+	ids, err := json.Marshal(ranked)
 	if err != nil {
 		return nil, err
 	}

@@ -297,6 +297,9 @@ func pathIsWithin(directory, candidate string) bool {
 
 func runHook(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("hook", flag.ContinueOnError)
+	settings := currentConfig()
+	budget := flags.Int("context-tokens", settings.ContextTokens, "memory context token budget (0 disables enrichment)")
+	modelPath := flags.String("embedding-model", settings.EmbeddingModelPath, "local word2vec binary file for memory context")
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
 	keyID := flags.String("key-id", defaultMasterKeyID(), "master key identifier")
@@ -320,6 +323,11 @@ func runHook(ctx context.Context, args []string) error {
 	recorder, err := capture.NewRecorder(db, keyring)
 	if err != nil {
 		return err
+	}
+	if *budget != 0 {
+		if err := recorder.EnableMemoryContext(settings.TelegramOwnerID, *budget, loadEmbeddingModel(*modelPath)); err != nil {
+			return err
+		}
 	}
 	policyEngine, err := policy.NewEngine(db)
 	if err != nil {
@@ -806,13 +814,7 @@ func runAPI(ctx context.Context, args []string) error {
 		return fmt.Errorf("validate PICO_PERSONAL_API_TOKEN: %w", err)
 	}
 
-	var model *embedding.Model
-	if *modelPath != "" {
-		model, err = embedding.Load(*modelPath)
-		if err != nil {
-			slog.Warn("embedding model unavailable, using lexical memory search", "error", err)
-		}
-	}
+	model := loadEmbeddingModel(*modelPath)
 	service, err := api.NewServer(db, keyring, defaultAttachmentPath(), token, model)
 	if err != nil {
 		return fmt.Errorf("initialize authenticated API: %w", err)
@@ -868,6 +870,17 @@ func runAPI(ctx context.Context, args []string) error {
 		}
 		return fmt.Errorf("serve authenticated API: %w", err)
 	}
+}
+
+func loadEmbeddingModel(path string) *embedding.Model {
+	if path == "" {
+		return nil
+	}
+	model, err := embedding.Load(path)
+	if err != nil {
+		slog.Warn("embedding model unavailable, using lexical memory search", "error", err)
+	}
+	return model
 }
 
 func indexMemories(ctx context.Context, db *storage.DB, model *embedding.Model, requests <-chan struct{}, logger *slog.Logger) {
@@ -957,7 +970,7 @@ Usage:
   pico-personal backup verify --input PATH
   pico-personal backup restore --input PATH --directory NEW_DIRECTORY
   pico-personal security init-key [--path PATH] [--key-id ID]
-  pico-personal hook [--db PATH] [--key-file PATH] [--key-id ID]
+  pico-personal hook [--db PATH] [--key-file PATH] [--key-id ID] [--context-tokens N] [--embedding-model PATH]
   pico-personal capture status [--db PATH]
   pico-personal capture retry [--db PATH] [--key-file PATH] [--limit N] [--max-attempts N] [--requeue-failed]
   pico-personal credentials set --provider NAME --name ENV_NAME --from-env SOURCE_ENV
@@ -972,6 +985,8 @@ Environment:
   XDG_DATA_HOME      Base directory for application data
   PICO_PERSONAL_KEY_FILE Master key file path (optional)
   XDG_CONFIG_HOME    Base directory for configuration
+  PICO_PERSONAL_CONTEXT_TOKENS Memory context budget (0 disables enrichment)
+  PICO_PERSONAL_EMBEDDING_MODEL Optional local word2vec file for search and context
   PICO_PERSONAL_APPROVAL_WAIT Maximum hook wait (default 90s)
   PICO_PERSONAL_TELEGRAM_APPROVAL_BOT_TOKEN Dedicated Telegram approval bot token
   PICO_PERSONAL_TELEGRAM_OWNER_ID Numeric Telegram owner user ID

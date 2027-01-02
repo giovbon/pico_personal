@@ -23,6 +23,10 @@ PicoPersonal reads runtime configuration from environment variables. Command-lin
 
 The API rejects non-loopback binding unless `--allow-remote` is also passed. An environment variable alone does not bypass the explicit command-line opt-in.
 
+## Agent memory context
+
+`PICO_PERSONAL_CONTEXT_TOKENS` accepts 0 to 8192 and defaults to 0 (disabled). Positive values require `PICO_PERSONAL_TELEGRAM_OWNER_ID` in the hook environment. Read the [setup and disclosure rules](memory-context.md) before enabling the LLM interceptors.
+
 ## Telegram approvals
 
 | Variable | Default | Purpose |

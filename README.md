@@ -29,7 +29,7 @@ The storage layer now also provides:
 - omission of encrypted personal content from plaintext FTS indexes;
 - versioned ZIP import/export for Markdown documents and attachments, with checksum validation and explicit sensitive-data opt-in (sensitive content is plaintext inside that ZIP and must be stored securely; secret records are always excluded).
 
-The embedded Preact console includes system health, interaction history, memory submission and review, Markdown editing, tasks, audit and search. [Optional local embeddings](docs/architecture/memory-search.md) add semantic matches for confirmed memories. The CLI supports backup, verification and restore. Automatic agent context assembly, configuration management, attachment management and database administration in the console remain unfinished.
+The embedded Preact console includes system health, interaction history, memory submission and review, Markdown editing, tasks, audit and search. [Optional local embeddings](docs/architecture/memory-search.md) add semantic matches for confirmed memories. The CLI supports backup, verification and restore. The [optional context hook](docs/architecture/memory-context.md) retrieves permitted memories for the Telegram owner before a PicoClaw model call. Configuration management, attachment management and database administration in the console remain unfinished.
 
 ## Architecture at a glance
 
@@ -78,6 +78,7 @@ Document/task/attachment services are exposed through an authenticated local HTT
 - [Architecture overview](docs/architecture/overview.md)
 - [Local memory search and Portuguese model setup](docs/architecture/memory-search.md)
 - [Storage model](docs/architecture/storage-model.md)
+- [Automatic memory context for PicoClaw](docs/architecture/memory-context.md)
 - [Privacy and policy model](docs/architecture/privacy-and-policy.md)
 - [PicoClaw and tool integration](docs/architecture/integrations.md)
 - [Implementation roadmap](docs/roadmap.md)

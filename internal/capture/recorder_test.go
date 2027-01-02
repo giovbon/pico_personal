@@ -15,7 +15,7 @@ import (
 	"github.com/giovbon/pico_personal/internal/storage"
 )
 
-func newTestRecorder(t *testing.T) (*Recorder, *storage.DB, *security.Keyring, string) {
+func newTestRecorder(t testing.TB) (*Recorder, *storage.DB, *security.Keyring, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "capture.db")
 	db, err := storage.Open(context.Background(), path)

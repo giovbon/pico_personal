@@ -313,12 +313,11 @@ func (s *Server) authorize(ctx context.Context, action policy.Action, resourceTy
 	if resourceID == "" {
 		resourceID = "collection"
 	}
-	digest := sha256.Sum256([]byte(resourceID))
 	decision, err := s.policy.Evaluate(ctx, policy.Request{
 		Principal: policy.PrincipalAdmin,
 		Action: action,
 		ResourceType: resourceType,
-		ResourceID: "r." + hex.EncodeToString(digest[:16]),
+		ResourceID: policy.ResourceRef(resourceID),
 		Classification: classification,
 	})
 	if err != nil {

@@ -15,7 +15,7 @@ Important implementation constraints:
 - tool arguments/results must be classified and redacted before persistence;
 - failures in optional memory capture should not silently corrupt the agent turn, but must surface in health status and logs.
 
-Before enabling prompt enrichment, prove the safe insertion point against the selected PicoClaw version. The current hook implementation protects existing system messages from mutation; do not assume a hook can rewrite the system prompt. Prototype a deterministic, deduplicated context insertion or use an explicit memory MCP tool until that behavior is verified.
+The optional [memory context hook](memory-context.md) was tested against PicoClaw v0.3.1. It appends reference data only to the user message in the model request copy. The default configuration below leaves this feature disabled.
 
 ## Existing user tools
 

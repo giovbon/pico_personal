@@ -77,7 +77,7 @@ func ServeProcessHookWithApproval(
 	}
 
 	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	scanner.Buffer(make([]byte, 64*1024), 8<<20)
 	writer := bufio.NewWriter(output)
 	logWriter := log.New(diagnostics, "pico-personal hook: ", log.LstdFlags|log.LUTC)
 
@@ -118,6 +118,24 @@ func ServeProcessHookWithApproval(
 				logWriter.Printf("runtime event capture failed and retry could not be queued")
 			} else if queued {
 				logWriter.Printf("runtime event capture deferred to encrypted retry queue")
+			}
+		case "hook.before_llm", "hook.after_llm":
+			// PicoClaw enables both stages together. Leave the response intact.
+			if request.ID == 0 {
+				continue
+			}
+			result := map[string]any{"action": "continue"}
+			if request.Method == "hook.before_llm" {
+				modified, err := recorder.beforeLLM(ctx, engine, request.Params)
+				if err != nil {
+					logWriter.Print("memory context unavailable, continuing without enrichment")
+				} else if len(modified) > 0 && len(modified) < (1<<20)-256 {
+					// Leave room for the RPC envelope in PicoClaw's 1 MiB reader.
+					result = map[string]any{"action": "modify", "request": modified}
+				}
+			}
+			if err := writeRPCResult(writer, request.ID, result); err != nil {
+				return err
 			}
 		case "hook.before_tool":
 			// before_tool is not an authorization boundary: PicoClaw invokes the

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,6 +18,7 @@ type Logging struct {
 }
 
 type Config struct {
+	ContextTokens           int
 	EmbeddingModelPath       string
 	DatabasePath            string
 	MasterKeyPath           string
@@ -49,6 +51,12 @@ func Load() (Config, error) {
 		TelegramOwnerID:          os.Getenv("PICO_PERSONAL_TELEGRAM_OWNER_ID"),
 		ApprovalWait:             90 * time.Second,
 		Logging:                  logging,
+	}
+	if raw := os.Getenv("PICO_PERSONAL_CONTEXT_TOKENS"); raw != "" {
+		cfg.ContextTokens, err = strconv.Atoi(raw)
+		if err != nil || cfg.ContextTokens < 0 || cfg.ContextTokens > 8192 {
+			return Config{}, errors.New("PICO_PERSONAL_CONTEXT_TOKENS must be between 0 and 8192")
+		}
 	}
 	if raw := os.Getenv("PICO_PERSONAL_APPROVAL_WAIT"); raw != "" {
 		cfg.ApprovalWait, err = time.ParseDuration(raw)

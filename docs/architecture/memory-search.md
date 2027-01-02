@@ -32,7 +32,7 @@ The variable applies to the current shell. Configure it in the service environme
 - At startup, after normal confirmations and once per minute, a background worker looks for missing vectors in pages of 32. It rechecks content, classification, state and access at insertion. It skips records without known terms. There is no work in the PicoClaw hook.
 - SQLite stores normalized little-endian FP32 vectors under the encoder revision and SHA-256 of the model file. A new model triggers a fresh index. Previous versions stay on disk but are excluded from the query.
 - Memory search checks the same half-open validity interval in both retrieval paths. Prior versions remain available to historical storage queries. The web console uses the current time. A linear scan keeps the best cosine scores at or above 0.4. Reciprocal Rank Fusion combines these with FTS5 phrase matches using k = 60, up to three times the requested limit per list, capped at 100. Equal scores favor exact matches. The application checks the owner's read policy before returning any result.
-- This feature does not change the model prompt or send memories to a model provider.
+- Console search stays local. The separate [memory context hook](memory-context.md) requires explicit configuration before it can add facts to model requests.
 
 ## FP16 comparison
 

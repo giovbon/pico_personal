@@ -434,6 +434,10 @@ func (db *DB) SearchMemoriesAt(ctx context.Context, query string, asOf time.Time
 	}
 	limit = boundedLimit(limit, 10)
 	ftsQuery := `"` + strings.ReplaceAll(query, `"`, `""`) + `"`
+	return db.searchMemoryFTS(ctx, ftsQuery, asOf, limit)
+}
+
+func (db *DB) searchMemoryFTS(ctx context.Context, ftsQuery string, asOf time.Time, limit int) ([]MemoryRecord, error) {
 	rows, err := db.sql.QueryContext(ctx, `
 		SELECT `+memoryColumns+`
 		FROM memories_fts

@@ -16,6 +16,7 @@ import (
 // Recorder persists a normalized subset of PicoClaw events. Raw platform IDs
 // are used only in memory and are converted to keyed pseudonyms before storage.
 type Recorder struct {
+	memory  *memoryContext
 	db      *storage.DB
 	keyring *security.Keyring
 }
@@ -80,6 +81,7 @@ type hookMeta struct {
 }
 
 type hookInbound struct {
+	SenderID string `json:"sender_id"`
 	Channel  string `json:"channel"`
 	Account  string `json:"account"`
 	ChatID   string `json:"chat_id"`
