@@ -4,7 +4,7 @@ PicoPersonal is a self-hosted personal agent built around persistent, temporal a
 
 The web application is intended to become both the administration console and the user's knowledge workspace. SilverBullet is optional, not a required dependency.
 
-[Deploy on Linux with Docker Compose](docs/architecture/deployment.md) and connect PicoClaw over stdio MCP. The console includes private search and a workspace skill editor. Telegram approvals are optional at deployment time. Writes requiring approval stay blocked without a decision.
+[Deploy on Linux with Docker Compose](docs/architecture/deployment.md) and connect PicoClaw over stdio MCP, or run PicoClaw, PicoPersonal and the approval service together with the optional `picoclaw` Compose profile. The console includes private search and a workspace skill editor. Telegram approvals are optional at deployment time. Writes requiring approval stay blocked without a decision.
 
 ## Product principles
 

@@ -29,6 +29,28 @@ docker compose --profile telegram logs --tail 20 approvals
 
 Only the approvals service receives the bot token in its environment. Telegram may receive private previews of operations. Follow the [approval guide](integrations.md#telegram-owner-approval-service) before enabling it.
 
+## PicoClaw and Telegram in Compose
+
+The optional `picoclaw` profile runs PicoPersonal, the approval service and PicoClaw together. The dedicated PicoClaw image is built from the same `Dockerfile` target and includes the `pico-personal` binary so the hook and MCP integrations can run over stdio inside the PicoClaw container.
+
+Copy [the environment example](../../.env.example) to a private `.env` file, keep its mode at `0600`, and replace the placeholders. Use a separate main bot for PicoClaw and approval bot for the approval service. The owner ID must be your numeric Telegram user ID.
+
+```sh
+cp .env.example .env
+chmod 600 .env
+# Edit .env first.
+docker compose --profile picoclaw up -d --build --wait
+docker compose --profile picoclaw logs --tail 50 approvals picoclaw
+```
+
+The main bot token is passed only to the PicoClaw service, the approval bot token only to the approval service, and the owner ID to both plus the API. On start, the PicoClaw entrypoint renders its configuration and private `0600` credential files into the `picoclaw` volume, removes the token and model key from the process environment, then starts the gateway. Hook and MCP subprocesses therefore inherit no model or bot credentials. The service shares the `data` volume read-write for hook/MCP state, mounts the `config` volume read-only for the master key, mounts the shared skills volume at its workspace skills directory, mounts the inbox read-only, and stores its own state, workspace, logs and generated configuration in the `picoclaw` volume.
+
+The PicoClaw container runs as UID 10001 with a read-only root filesystem, dropped capabilities and no-new-privileges. It does not mount the Docker socket. PicoClaw's shell, subagent spawning and cron tools are disabled in the generated configuration, and its workspace is restricted. Use the [hook approval flow](integrations.md#telegram-owner-approval-service) for changes; the hook and MCP processes share the PicoPersonal database and master key through the mounted volumes. Never run `docker compose down -v`, which would remove the `data`, `config` and `picoclaw` volumes.
+
+After changing `.env`, recreate the services with `docker compose --profile picoclaw up -d --build --wait`. To test the integration, open a private chat with the main bot and ask it to save a disposable note. Reject the approval request and verify the note is absent; repeat and approve once, then read it back. Groups and other Telegram senders must not be able to trigger a write. Check both services' logs if a request expires.
+
+The same shared `skills` volume works when `PICO_SKILLS_VOLUME` points to an absolute host directory; ensure that directory is owned by UID 10001 and readable by PicoClaw. The image is pinned to PicoClaw v0.3.1. For a PicoClaw runtime outside Compose, use the fixed launchers described below instead.
+
 ## Connect an existing PicoClaw runtime
 
 PicoClaw runs separately. Merge [the configuration fragment](../../examples/picoclaw.json) into its configuration, preserving existing servers, hooks and channels. It targets the v0.3.1 process hook and stdio MCP formats. Set the numeric owner ID in the hook environment. Restrict the Telegram channel to the owner. Keep the server alias `pico` and reserve its tool names exclusively for this binary.

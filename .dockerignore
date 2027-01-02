@@ -7,6 +7,8 @@
 !cmd/**
 !examples/
 !examples/**
+!picoclaw/
+!picoclaw/**
 !web/
 !web/**
 web/node_modules
