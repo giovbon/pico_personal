@@ -21,6 +21,7 @@ esac
 PICOCLAW_MODEL_PROVIDER="${PICOCLAW_MODEL_PROVIDER:-openrouter}"
 PICOCLAW_MODEL_NAME="${PICOCLAW_MODEL_NAME:-openai/gpt-5.4}"
 PICOCLAW_MODEL_API_BASE="${PICOCLAW_MODEL_API_BASE:-https://openrouter.ai/api/v1}"
+PICOCLAW_TOOL_SCHEMA_TRANSFORM="${PICOCLAW_TOOL_SCHEMA_TRANSFORM:-}"
 PICOCLAW_HOME="${PICOCLAW_HOME:-/var/lib/picoclaw}"
 PICOCLAW_CONFIG="${PICOCLAW_CONFIG:-$PICOCLAW_HOME/config.json}"
 export PICOCLAW_HOME PICOCLAW_CONFIG
@@ -39,6 +40,7 @@ jq -n \
     --arg provider "$PICOCLAW_MODEL_PROVIDER" \
     --arg model "$PICOCLAW_MODEL_NAME" \
     --arg api_base "$PICOCLAW_MODEL_API_BASE" \
+    --arg tool_schema_transform "$PICOCLAW_TOOL_SCHEMA_TRANSFORM" \
     -f /etc/picoclaw/config.jq > "$tmp"
 chmod 600 "$tmp"
 mv "$tmp" "$PICOCLAW_CONFIG"

@@ -30,6 +30,7 @@
       provider: $provider,
       model: $model,
       api_base: $api_base,
+      tool_schema_transform: (if $tool_schema_transform != "" then $tool_schema_transform elif $provider == "gemini" then "simple" else "" end),
       api_keys: ["file://model_api.key"]
     }
   ],
