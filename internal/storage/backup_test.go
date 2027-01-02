@@ -340,3 +340,33 @@ func TestVerifySystemBackupRejectsUnsafeManifestPaths(t *testing.T) {
 		t.Fatal("backup with a path traversal entry was accepted")
 	}
 }
+
+
+func TestWriteSystemBackupRejectsNormalAttachmentBlobThatDiffersFromSQLiteHash(t *testing.T) {
+	ctx := context.Background()
+	db, keyring, root := openContentTestDB(t)
+	store, err := NewAttachmentStore(db, filepath.Join(root, "attachments"))
+	if err != nil {
+		t.Fatalf("NewAttachmentStore() error = %v", err)
+	}
+	record, err := store.Save(ctx, AttachmentInput{
+		ID: "corrupted-normal-blob",
+		FileName: "normal.txt",
+		MediaType: "text/plain",
+		Content: []byte("original attachment content"),
+	}, keyring)
+	if err != nil {
+		t.Fatalf("AttachmentStore.Save() error = %v", err)
+	}
+	blobPath, err := store.storagePath(record.StorageKey)
+	if err != nil {
+		t.Fatalf("storagePath() error = %v", err)
+	}
+	if err := os.WriteFile(blobPath, []byte("altered attachment content"), 0o600); err != nil {
+		t.Fatalf("corrupt attachment blob: %v", err)
+	}
+	var output bytes.Buffer
+	if _, err := store.WriteSystemBackup(ctx, &output); err == nil {
+		t.Fatal("backup accepted a normal attachment blob that disagrees with SQLite SHA-256 metadata")
+	}
+}
