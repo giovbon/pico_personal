@@ -215,3 +215,28 @@ func TestRestoreSystemBackupHonorsCancellationBeforeCreatingDestination(t *testi
 		t.Fatalf("cancelled restore created a destination: %v", err)
 	}
 }
+
+
+func TestRestoreSystemBackupRejectsSymlinkDestination(t *testing.T) {
+	ctx := context.Background()
+	archivePath, _, root := createSystemBackupRestoreFixture(t)
+	actual := filepath.Join(root, "valuable-data")
+	if err := os.Mkdir(actual, 0o700); err != nil {
+		t.Fatalf("create actual data directory: %v", err)
+	}
+	marker := filepath.Join(actual, "keep.txt")
+	if err := os.WriteFile(marker, []byte("preserve this data"), 0o600); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
+	destination := filepath.Join(root, "restore-link")
+	if err := os.Symlink(actual, destination); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+	if _, err := RestoreSystemBackup(ctx, archivePath, destination); err == nil {
+		t.Fatal("restore accepted a symlink destination")
+	}
+	content, err := os.ReadFile(marker)
+	if err != nil || string(content) != "preserve this data" {
+		t.Fatalf("symlink target data changed: %q, error = %v", content, err)
+	}
+}
