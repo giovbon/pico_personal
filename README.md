@@ -83,6 +83,7 @@ Document/task/attachment services are exposed through an authenticated local HTT
 - [Automatic memory context for PicoClaw](docs/architecture/memory-context.md)
 - [Privacy and policy model](docs/architecture/privacy-and-policy.md)
 - [PicoClaw and tool integration](docs/architecture/integrations.md)
+- [SQLite note tools and tools.yaml setup](docs/architecture/note-tools.md)
 - [Implementation roadmap](docs/roadmap.md)
 - [Configuration and structured logging](docs/architecture/configuration.md)
 - [Capture health and retries](docs/architecture/capture-operations.md)

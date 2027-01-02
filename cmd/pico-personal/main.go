@@ -54,6 +54,8 @@ func run(ctx context.Context, args []string) error {
 	case "version":
 		fmt.Println(version)
 		return nil
+	case "tool":
+		return runNoteTool(ctx, args[1:])
 	case "db":
 		return runDB(ctx, args[1:])
 	case "backup":
@@ -965,6 +967,7 @@ func printUsage() {
 
 Usage:
   pico-personal version
+  pico-personal tool read_note|find_file|search_content|current_datetime (ARG_* environment)
   pico-personal db migrate [--path PATH]
   pico-personal db status  [--path PATH]
   pico-personal backup create --output PATH [--db PATH] [--attachments DIR]

@@ -19,6 +19,8 @@ The optional [memory context hook](memory-context.md) was tested against PicoCla
 
 ## Existing user tools
 
+The [SQLite note adapter](note-tools.md) implements find_file, read_note, search_content and current_datetime. The example configuration can replace these four commands independently.
+
 The supplied tools.yaml contains these existing tools:
 
 ### Document and filesystem workflows

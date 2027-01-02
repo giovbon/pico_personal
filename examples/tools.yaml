@@ -1,0 +1,54 @@
+# Merge these entries into the PicoClaw tools list. Replace matching entries.
+tools:
+  - name: find_file
+    description: Localiza notas Markdown e pastas virtuais no PicoPersonal. Use o caminho retornado em read_note.
+    timeout_sec: 15
+    parameters:
+      query:
+        type: string
+        description: Parte do nome. Vazio lista os caminhos disponíveis.
+      base_dir:
+        type: string
+        description: Pasta virtual, por exemplo Inbox. Vazio pesquisa na raiz.
+      type:
+        type: string
+        description: any, file ou dir.
+    command: pico-personal tool find_file
+  - name: read_note
+    description: Lê uma nota Markdown pelo caminho virtual retornado por find_file.
+    timeout_sec: 15
+    parameters:
+      path:
+        type: string
+        required: true
+        description: Caminho virtual completo, por exemplo Inbox/Aula.md.
+      max_lines:
+        type: string
+        description: Máximo de linhas entre 1 e 2000. Padrão 150.
+    command: pico-personal tool read_note
+  - name: search_content
+    description: Busca texto dentro das notas Markdown permitidas no PicoPersonal.
+    timeout_sec: 15
+    parameters:
+      text:
+        type: string
+        required: true
+        description: Texto ou expressão a procurar.
+      base_dir:
+        type: string
+        description: Pasta virtual. Vazio pesquisa na raiz.
+      regex:
+        type: boolean
+        description: Ativa expressões regulares Go. Padrão false.
+      context:
+        type: integer
+        description: Linhas antes e depois de cada resultado, de 0 a 3.
+      files_only:
+        type: boolean
+        description: Mostra apenas os caminhos das notas encontradas.
+    command: pico-personal tool search_content
+  - name: current_datetime
+    description: Retorna data, hora e dia da semana em São Paulo.
+    timeout_sec: 15
+    parameters: {}
+    command: pico-personal tool current_datetime
