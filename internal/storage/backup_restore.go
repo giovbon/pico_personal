@@ -69,7 +69,7 @@ func RestoreSystemBackup(ctx context.Context, archivePath, destination string) (
 		if err := validateSystemBackupZipPath(file.Name); err != nil {
 			return SystemBackupRestoreSummary{}, err
 		}
-		if file.FileInfo().IsDir() || file.Mode()&os.ModeSymlink != 0 {
+		if !file.Mode().IsRegular() {
 			return SystemBackupRestoreSummary{}, fmt.Errorf("backup entry %q is not a regular file", file.Name)
 		}
 		if _, exists := zipFiles[file.Name]; exists {
