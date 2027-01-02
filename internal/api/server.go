@@ -120,6 +120,23 @@ type auditPageResponse struct {
 	Offset int `json:"offset"`
 }
 
+type historyEventResponse struct {
+	ID string `json:"id"`
+	EventType string `json:"event_type"`
+	Actor string `json:"actor"`
+	Content string `json:"content"`
+	Classification string `json:"classification"`
+	Channel string `json:"channel"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type historyPageResponse struct {
+	Events []historyEventResponse `json:"events"`
+	Limit int `json:"limit"`
+	Offset int `json:"offset"`
+	HasMore bool `json:"has_more"`
+}
+
 type memoryReviewResponse struct {
 	ID string `json:"id"`
 	Type string `json:"type"`
@@ -188,6 +205,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("PUT /api/v1/tasks/{id}", s.updateTask)
 	apiMux.HandleFunc("POST /api/v1/tasks/{id}/archive", s.archiveTask)
 	apiMux.HandleFunc("GET /api/v1/search", s.search)
+	apiMux.HandleFunc("GET /api/v1/history", s.listInteractionHistory)
 	apiMux.HandleFunc("GET /api/v1/memories/pending", s.listPendingMemories)
 	apiMux.HandleFunc("POST /api/v1/memories/{id}/confirm", s.confirmMemory)
 	apiMux.HandleFunc("POST /api/v1/memories/{id}/discard", s.discardMemory)
@@ -713,6 +731,74 @@ func (s *Server) reviewMemoryDecision(w http.ResponseWriter, r *http.Request, co
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) listInteractionHistory(w http.ResponseWriter, r *http.Request) {
+	limit, offset, err := pageParameters(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if offset > 1_000_000 {
+		writeError(w, http.StatusBadRequest, "offset must be between 0 and 1000000")
+		return
+	}
+
+	references, hasMore, err := s.db.ListInteractionEventReferences(r.Context(), limit, offset)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	result := make([]historyEventResponse, 0, len(references))
+	for _, reference := range references {
+		if reference.Classification != "normal" && reference.Classification != "sensitive" {
+			continue
+		}
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "interaction_event", reference.ID, reference.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
+		}
+		record, err := s.db.GetInteractionEvent(r.Context(), reference.ID, s.keyring)
+		if errors.Is(err, storage.ErrInteractionEventNotFound) {
+			continue
+		}
+		if err != nil {
+			writeStorageError(w, err)
+			return
+		}
+		// Re-check the classification read with the payload. Never return an
+		// event if it changed after the policy decision or became secret.
+		if record.Classification != reference.Classification ||
+			(record.Classification != "normal" && record.Classification != "sensitive") {
+			continue
+		}
+		safeContent := security.SanitizeText(record.Content).Text
+		contentRunes := []rune(safeContent)
+		if len(contentRunes) > 8_000 {
+			safeContent = string(contentRunes[:8_000]) + "\n[Conteúdo truncado]"
+		}
+		result = append(result, historyEventResponse{
+			ID: record.ID,
+			EventType: record.EventType,
+			Actor: record.Actor,
+			Content: safeContent,
+			Classification: record.Classification,
+			Channel: record.Channel,
+			CreatedAt: record.CreatedAt,
+		})
+	}
+	if len(references) == 0 && offset == 0 {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "interaction_event", "", "normal"); err != nil {
+			writePolicyError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, historyPageResponse{
+		Events: result, Limit: limit, Offset: offset, HasMore: hasMore,
+	})
 }
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
