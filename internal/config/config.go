@@ -110,11 +110,14 @@ func embeddingPath() string {
 	if path, ok := os.LookupEnv("PICO_PERSONAL_EMBEDDING_MODEL"); ok {
 		return path
 	}
-	dir := filepath.Join(dataDirectory(), "models", "pititinga-1")
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return ""
+	var paths []string
+	for _, name := range []string{"pititinga-1", "pt.wiki.bpe.vs25000.d100.w2v.bin"} {
+		path := filepath.Join(dataDirectory(), "models", name)
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			paths = append(paths, path)
+		}
 	}
-	return dir
+	return strings.Join(paths, string(os.PathListSeparator))
 }
 
 func DefaultDatabasePath() string {

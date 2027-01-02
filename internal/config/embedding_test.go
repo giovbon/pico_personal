@@ -24,6 +24,13 @@ func TestEmbeddingDiscovery(t *testing.T) {
 	if embeddingPath() != path {
 		t.Fatal("installation not detected")
 	}
+	bp := filepath.Join(filepath.Dir(path), "pt.wiki.bpe.vs25000.d100.w2v.bin")
+	if err := os.WriteFile(bp, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if embeddingPath() != path+string(os.PathListSeparator)+bp {
+		t.Fatal("dual discovery failed")
+	}
 	for _, override := range []string{"custom.bin", ""} {
 		t.Setenv(name, override)
 		if embeddingPath() != override {

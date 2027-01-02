@@ -27,7 +27,7 @@ const (
 type memoryContext struct {
 	owner  string
 	budget int
-	model  *embedding.Model
+	models []*embedding.Model
 	turns  map[[32]byte]turnRanking
 }
 
@@ -37,7 +37,7 @@ type turnRanking struct {
 }
 
 // EnableMemoryContext configures an optional stage before starting the hook.
-func (r *Recorder) EnableMemoryContext(owner string, budget int, model *embedding.Model) error {
+func (r *Recorder) EnableMemoryContext(owner string, budget int, models []*embedding.Model) error {
 	id, err := strconv.ParseInt(owner, 10, 64)
 	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != owner {
 		return errors.New("memory context requires a numeric Telegram owner ID")
@@ -45,7 +45,7 @@ func (r *Recorder) EnableMemoryContext(owner string, budget int, model *embeddin
 	if budget < 1 || budget > 8192 {
 		return errors.New("memory context budget must be between 1 and 8192")
 	}
-	r.memory = &memoryContext{owner: owner, budget: budget, model: model, turns: make(map[[32]byte]turnRanking)}
+	r.memory = &memoryContext{owner: owner, budget: budget, models: embedding.Active(models...), turns: make(map[[32]byte]turnRanking)}
 	return nil
 }
 
@@ -162,7 +162,7 @@ func (r *Recorder) beforeLLM(ctx context.Context, engine *policy.Engine, raw jso
 		if index != len(call.Messages)-1 {
 			return nil, nil
 		}
-		records, err = r.db.SearchContextMemoriesAt(ctx, query, at, m.model)
+		records, err = r.db.SearchContextMemoriesAt(ctx, query, at, m.models...)
 		if err == nil {
 			m.remember(key, now, records)
 		}

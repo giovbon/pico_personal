@@ -36,6 +36,7 @@
 - [x] Benchmark FP16 versus FP32 on a synthetic Portuguese fixture and compare retrieval quality.
 - [ ] Validate precision and retrieval on a larger held-out corpus and target ARM64 hardware.
 - [x] Combine lexical and semantic memory rankings with temporal filters and expose results in authenticated search.
+- [x] Weight BPEmb and Pititinga-1 by query type, retain FTS5 fallback and measure search cost up to 100,000 synthetic memories.
 - [x] Extend temporal retrieval to [policy-scoped agent context assembly](architecture/memory-context.md).
 - [x] Implement bounded context assembly and per-turn reuse.
 - [ ] Verify the opt-in hook with the deployed PicoClaw version and a live owner Telegram conversation.

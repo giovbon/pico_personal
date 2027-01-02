@@ -20,7 +20,7 @@ func TestMemorySearchHonorsLocalPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service.model = model
+	service.models = []*embedding.Model{model}
 	for _, id := range []string{"visible", "blocked"} {
 		if _, err := db.CreatePendingMemory(ctx, storage.MemoryInput{ID: id, Type: "fact", Content: "carro " + id}, nil); err != nil {
 			t.Fatal(err)

@@ -135,7 +135,7 @@ func TestHybridTemporalBoundaryAndPagination(t *testing.T) {
 }
 
 func TestMemoryFusion(t *testing.T) {
-	got := fuse([]MemoryRecord{{ID: "z"}, {ID: "b"}}, []scoredMemory{{id: "c"}, {id: "b"}}, 3)
+	got := fuse([]MemoryRecord{{ID: "z"}, {ID: "b"}}, []semanticRanking{{hits: []scoredMemory{{id: "c"}, {id: "b"}}, weight: 0.25}}, 3)
 	if !slices.Equal(got, []string{"b", "z", "c"}) {
 		t.Fatalf("ranked %v", got)
 	}

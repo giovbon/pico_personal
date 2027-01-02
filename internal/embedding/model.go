@@ -20,6 +20,30 @@ import (
 
 // ID includes the pooling/tokenization revision. Changes require re-indexing.
 const word2vecID = "word2vec-mean-v1"
+const bpembSHA = "171558ff62d4ca0094e0264d1d6f4e1125c6b1ddcf8e788e1cdd28cd3e4d23cc"
+
+// Label identifies the verified BPEmb export without changing the existing
+// word2vec index key. Custom binaries retain a generic label.
+func (m *Model) Label() string {
+	if m.version == bpembSHA {
+		return "BPEmb pt"
+	}
+	return m.id
+}
+
+// Active keeps at most one encoder of each kind. Duplicate paths or versions
+// must never vote twice or multiply the cost of a memory search.
+func Active(models ...*Model) []*Model {
+	var active []*Model
+	seen := make(map[string]bool)
+	for _, m := range models {
+		if m != nil && !seen[m.id] {
+			active = append(active, m)
+			seen[m.id] = true
+		}
+	}
+	return active
+}
 
 type Model struct {
 	id         string
@@ -60,7 +84,11 @@ func Load(path string) (*Model, error) {
 		return nil, err
 	}
 	defer f.Close()
-	return Read(f)
+	model, err := Read(f)
+	if err == nil && filepath.Base(path) == "pt.wiki.bpe.vs25000.d100.w2v.bin" && model.version != bpembSHA {
+		return nil, errors.New("invalid BPEmb checksum")
+	}
+	return model, err
 }
 
 func Read(input io.Reader) (*Model, error) {

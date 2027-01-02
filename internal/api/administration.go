@@ -7,7 +7,14 @@ import (
 	"github.com/giovbon/pico_personal/internal/storage"
 )
 
+type modelInfo struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Dimensions int    `json:"dimensions"`
+}
+
 type systemResponse struct {
+	Models          []modelInfo             `json:"models"`
 	Settings        storage.ConsoleSettings `json:"settings"`
 	Schema          int                     `json:"schema_version"`
 	Migrations      int                     `json:"applied_migrations"`
@@ -40,9 +47,14 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := systemResponse{Settings: settings, Schema: status.CurrentVersion, Migrations: status.AppliedMigrations, DatabaseBytes: size}
-	if s.model != nil {
-		response.ModelID = s.model.ID()
-		response.ModelDimensions = s.model.Dimensions()
+	response.Models = make([]modelInfo, 0, len(s.models))
+	for _, model := range s.models {
+		response.Models = append(response.Models, modelInfo{ID: model.ID(), Name: model.Label(), Dimensions: model.Dimensions()})
+	}
+	// Keep the primary model fields for older clients.
+	if len(s.models) > 0 {
+		response.ModelID = s.models[0].ID()
+		response.ModelDimensions = s.models[0].Dimensions()
 	}
 	writeJSON(w, http.StatusOK, response)
 }
