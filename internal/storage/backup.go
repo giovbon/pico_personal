@@ -131,18 +131,30 @@ func (store *AttachmentStore) WriteSystemBackup(ctx context.Context, destination
 		return SystemBackupSummary{}, fmt.Errorf("SQLite snapshot integrity check failed: %s", quickCheck)
 	}
 
-	rows, err := snapshotDB.QueryContext(ctx, "SELECT storage_key FROM attachments ORDER BY storage_key")
+	rows, err := snapshotDB.QueryContext(ctx, "SELECT storage_key,size_bytes,sha256,content_encrypted FROM attachments ORDER BY storage_key")
 	if err != nil {
 		return SystemBackupSummary{}, fmt.Errorf("read attachment inventory from snapshot: %w", err)
 	}
-	storageKeys := make([]string, 0)
+	type attachmentBlobReference struct {
+		storageKey string
+		sizeBytes int64
+		sha256 string
+		contentEncrypted bool
+	}
+	attachments := make([]attachmentBlobReference, 0)
 	for rows.Next() {
-		var storageKey string
-		if err := rows.Scan(&storageKey); err != nil {
+		var item attachmentBlobReference
+		var encrypted int
+		if err := rows.Scan(&item.storageKey,&item.sizeBytes,&item.sha256,&encrypted); err != nil {
 			_ = rows.Close()
-			return SystemBackupSummary{}, fmt.Errorf("read attachment storage key from snapshot: %w", err)
+			return SystemBackupSummary{}, fmt.Errorf("read attachment metadata from snapshot: %w", err)
 		}
-		storageKeys = append(storageKeys, storageKey)
+		if item.sizeBytes < 0 || (encrypted != 0 && encrypted != 1) {
+			_ = rows.Close()
+			return SystemBackupSummary{}, errors.New("snapshot contains invalid attachment integrity metadata")
+		}
+		item.contentEncrypted = encrypted == 1
+		attachments = append(attachments, item)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -167,7 +179,7 @@ func (store *AttachmentStore) WriteSystemBackup(ctx context.Context, destination
 		SchemaVersion: snapshotSchemaVersion,
 		AppliedMigrations: snapshotMigrations,
 		Database: SystemBackupFile{Path: "database.sqlite"},
-		Attachments: make([]SystemBackupFile, 0, len(storageKeys)),
+		Attachments: make([]SystemBackupFile, 0, len(attachments)),
 	}
 	databaseEntry, err := writeSystemBackupFile(ctx, zipWriter, "database.sqlite", snapshotPath)
 	if err != nil {
@@ -175,24 +187,31 @@ func (store *AttachmentStore) WriteSystemBackup(ctx context.Context, destination
 	}
 	manifest.Database = databaseEntry
 	summary := SystemBackupSummary{
-		Attachments: len(storageKeys),
+		Attachments: len(attachments),
 		Bytes: databaseEntry.SizeBytes,
 		SchemaVersion: snapshotSchemaVersion,
 		CreatedAt: manifest.CreatedAt,
 	}
 
-	for _, storageKey := range storageKeys {
+	for _, attachment := range attachments {
 		if err := ctx.Err(); err != nil {
 			return SystemBackupSummary{}, err
 		}
-		blobPath, err := store.storagePath(storageKey)
+		blobPath, err := store.storagePath(attachment.storageKey)
 		if err != nil {
 			return SystemBackupSummary{}, fmt.Errorf("invalid attachment reference in database snapshot: %w", err)
 		}
-		entryName := "attachments/" + storageKey
+		entryName := "attachments/" + attachment.storageKey
 		entry, err := writeSystemBackupFile(ctx, zipWriter, entryName, blobPath)
 		if err != nil {
-			return SystemBackupSummary{}, fmt.Errorf("add attachment blob %q to backup: %w", storageKey, err)
+			return SystemBackupSummary{}, fmt.Errorf("add attachment blob %q to backup: %w", attachment.storageKey, err)
+		}
+		// For normal attachments, SQLite stores the checksum and size of the
+		// stored bytes. Encrypted attachments store plaintext checksums, so
+		// their ciphertext is preserved and independently hashed in the ZIP.
+		if !attachment.contentEncrypted &&
+			(entry.SizeBytes != attachment.sizeBytes || !strings.EqualFold(entry.SHA256, attachment.sha256)) {
+			return SystemBackupSummary{}, fmt.Errorf("normal attachment blob %q does not match its SQLite integrity metadata", attachment.storageKey)
 		}
 		manifest.Attachments = append(manifest.Attachments, entry)
 		summary.Bytes += entry.SizeBytes
