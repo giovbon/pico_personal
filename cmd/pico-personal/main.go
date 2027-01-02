@@ -124,14 +124,47 @@ func runDB(ctx context.Context, args []string) error {
 }
 
 func runBackup(ctx context.Context, args []string) error {
-	if len(args) == 0 || args[0] != "create" {
-		return errors.New("expected backup command: create")
+	if len(args) == 0 {
+		return errors.New("expected backup command: create or verify")
 	}
+	switch args[0] {
+	case "create":
+		return runBackupCreate(ctx, args[1:])
+	case "verify":
+		return runBackupVerify(ctx, args[1:])
+	default:
+		return errors.New("expected backup command: create or verify")
+	}
+}
+
+func runBackupVerify(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("backup verify", flag.ContinueOnError)
+	inputPath := flags.String("input", "", "system backup ZIP path (required)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("backup verify does not accept positional arguments")
+	}
+	if strings.TrimSpace(*inputPath) == "" {
+		return errors.New("backup verify requires --input")
+	}
+	result, err := storage.VerifySystemBackup(ctx, *inputPath)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Backup verified: %s\nCreated at: %s\nSchema version: %d\nApplied migrations: %d\nAttachment blobs: %d\nData files: %d\nUncompressed bytes: %d\n",
+		*inputPath, result.CreatedAt.Format(time.RFC3339), result.SchemaVersion,
+		result.AppliedMigrations, result.Attachments, result.Files, result.Bytes)
+	return nil
+}
+
+func runBackupCreate(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("backup create", flag.ContinueOnError)
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	attachmentPath := flags.String("attachments", defaultAttachmentPath(), "attachment storage directory")
 	outputPath := flags.String("output", "", "new backup ZIP file path (required; existing files are never overwritten)")
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
@@ -861,6 +894,7 @@ Usage:
   pico-personal db migrate [--path PATH]
   pico-personal db status  [--path PATH]
   pico-personal backup create --output PATH [--db PATH] [--attachments DIR]
+  pico-personal backup verify --input PATH
   pico-personal security init-key [--path PATH] [--key-id ID]
   pico-personal hook [--db PATH] [--key-file PATH] [--key-id ID]
   pico-personal capture status [--db PATH]
