@@ -1243,32 +1243,37 @@ function InteractionHistoryPage({
         <p class="history-intro">
           Mensagens e resumos de eventos aparecem em ordem cronológica inversa. Chamadas e resultados de ferramentas são mostrados apenas como eventos, sem expor argumentos ou resultados completos.
         </p>
-        {busy ? <LoadingState /> : events.length === 0 ? (
-          <EmptyState title="Nenhuma interação registrada" detail="As próximas interações capturadas aparecerão aqui." />
-        ) : (
+        {busy ? <LoadingState /> : (
           <>
-            <div class="history-list">
-              {events.map((event) => (
-                <article class="history-event" key={event.id}>
-                  <div class="history-event-rail">
-                    <span class={event.actor === "user" ? "history-event-dot history-event-user" : event.actor === "assistant" ? "history-event-dot history-event-assistant" : "history-event-dot"} />
-                  </div>
-                  <div class="history-event-body">
-                    <div class="history-event-heading">
-                      <div>
-                        <strong>{historyEventLabel(event.event_type)}</strong>
-                        <span>{event.actor === "user" ? "Usuário" : event.actor === "assistant" ? "Assistente" : event.actor === "tool" ? "Ferramenta" : "Sistema"} · {event.channel}</span>
-                      </div>
-                      <div class="history-event-meta">
-                        {event.classification === "sensitive" && <span class="status status-warn">Sensível</span>}
-                        <time>{formatDate(event.created_at)}</time>
-                      </div>
+            {events.length === 0 ? (
+              <EmptyState
+                title={hasMore ? "Nenhum evento visível nesta página" : "Nenhuma interação registrada"}
+                detail={hasMore ? "Os registros desta página foram filtrados pelas regras de privacidade. Você ainda pode consultar páginas anteriores." : "As próximas interações capturadas aparecerão aqui."}
+              />
+            ) : (
+              <div class="history-list">
+                {events.map((event) => (
+                  <article class="history-event" key={event.id}>
+                    <div class="history-event-rail">
+                      <span class={event.actor === "user" ? "history-event-dot history-event-user" : event.actor === "assistant" ? "history-event-dot history-event-assistant" : "history-event-dot"} />
                     </div>
-                    {event.content && <p class="history-event-content">{event.content}</p>}
-                  </div>
-                </article>
-              ))}
-            </div>
+                    <div class="history-event-body">
+                      <div class="history-event-heading">
+                        <div>
+                          <strong>{historyEventLabel(event.event_type)}</strong>
+                          <span>{event.actor === "user" ? "Usuário" : event.actor === "assistant" ? "Assistente" : event.actor === "tool" ? "Ferramenta" : "Sistema"} · {event.channel}</span>
+                        </div>
+                        <div class="history-event-meta">
+                          {event.classification === "sensitive" && <span class="status status-warn">Sensível</span>}
+                          <time>{formatDate(event.created_at)}</time>
+                        </div>
+                      </div>
+                      {event.content && <p class="history-event-content">{event.content}</p>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
             {hasMore && (
               <div class="history-load-more">
                 <button class="button button-quiet" type="button" onClick={() => void loadOlder()} disabled={loadingMore}>
