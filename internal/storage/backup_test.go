@@ -146,7 +146,10 @@ func TestWriteSystemBackupContainsConsistentDatabaseAndAllAttachmentBlobs(t *tes
 	if documentCount != len(documents) || attachmentCount != len(attachments) {
 		t.Fatalf("snapshot contains %d documents and %d attachments", documentCount, attachmentCount)
 	}
-	allArchiveContent := string(output.Bytes())
+	allArchiveContent := ""
+	for _, content := range files {
+		allArchiveContent += string(content)
+	}
 	if strings.Contains(allArchiveContent, "sensitive plaintext marker") ||
 		strings.Contains(allArchiveContent, "secret plaintext marker") ||
 		strings.Contains(allArchiveContent, "sensitive attachment plaintext") ||
