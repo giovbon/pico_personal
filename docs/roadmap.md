@@ -54,7 +54,8 @@
 - [x] Add a loopback-first authenticated Go HTTP API for documents, tasks, search, daily logs and attachments; enforce owner policy and audit decisions.
 - [ ] Reuse appropriate PicoClaw launcher/backend capabilities.
 - [x] Build an initial Preact + TypeScript console with Vite (overview, documents, tasks, search and audit).
-- [ ] Add configuration, history and database administration views.
+- [ ] Add configuration and database administration views.
+- [x] Add a basic chronological interaction history view with policy-filtered messages and event summaries.
 - [x] Add basic existing-document editing in the owner console (title, folder and Markdown body, explicit save).
 - [x] Add owner-facing pending-memory review queue with policy-protected confirm/discard actions.
 - [x] Add initial lexical search view to the owner console.
