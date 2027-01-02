@@ -156,18 +156,30 @@ func runBackup(ctx context.Context, args []string) error {
 	if absoluteOutput == absoluteDB {
 		return errors.New("backup output cannot be the SQLite database path")
 	}
-	if pathIsWithin(absoluteAttachments, absoluteOutput) {
-		return errors.New("backup output cannot be placed inside the attachment storage directory")
-	}
-	if _, err := os.Lstat(absoluteOutput); err == nil {
-		return errors.New("backup output already exists; choose a new path")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("inspect backup output path: %w", err)
-	}
 
 	outputDirectory := filepath.Dir(absoluteOutput)
 	if err := os.MkdirAll(outputDirectory, 0o700); err != nil {
 		return fmt.Errorf("create backup output directory: %w", err)
+	}
+	if err := os.MkdirAll(absoluteAttachments, 0o700); err != nil {
+		return fmt.Errorf("prepare attachment directory for path validation: %w", err)
+	}
+	resolvedOutputDirectory, err := filepath.EvalSymlinks(outputDirectory)
+	if err != nil {
+		return fmt.Errorf("resolve backup output directory: %w", err)
+	}
+	resolvedAttachmentDirectory, err := filepath.EvalSymlinks(absoluteAttachments)
+	if err != nil {
+		return fmt.Errorf("resolve attachment storage directory: %w", err)
+	}
+	resolvedOutput := filepath.Join(resolvedOutputDirectory, filepath.Base(absoluteOutput))
+	if pathIsWithin(resolvedAttachmentDirectory, resolvedOutput) {
+		return errors.New("backup output cannot be placed inside the attachment storage directory")
+	}
+	if _, err := os.Lstat(resolvedOutput); err == nil {
+		return errors.New("backup output already exists; choose a new path")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect backup output path: %w", err)
 	}
 	temporaryFile, err := os.CreateTemp(outputDirectory, ".pico-personal-backup-*")
 	if err != nil {
