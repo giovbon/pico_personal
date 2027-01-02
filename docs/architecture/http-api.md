@@ -52,6 +52,7 @@ The browser shell at `/` and its static assets are served without a token so the
 | PUT | `/api/v1/tasks/{id}` | Update a task |
 | POST | `/api/v1/tasks/{id}/archive` | Archive a task |
 | GET | `/api/v1/search?q=...` | Lexical FTS5 search across normal documents, tasks and attachment metadata |
+| GET | `/api/v1/history` | Paginated, policy-filtered interaction messages and event summaries; secret events and internal conversation references are excluded |
 | GET | `/api/v1/memories/pending` | List policy-authorized normal and sensitive memory candidates for owner review; secret memories are excluded |
 | POST | `/api/v1/memories/{id}/confirm` | Confirm a pending memory after policy evaluation |
 | POST | `/api/v1/memories/{id}/discard` | Discard a pending memory after policy evaluation |
@@ -62,6 +63,8 @@ The browser shell at `/` and its static assets are served without a token so the
 | GET | `/api/v1/attachments/{id}` | Download an attachment |
 
 The health response checks the migration table and capture-failure queue. It reports the current schema version, applied migration count and aggregate pending/retrying/failed/resolved capture counts, plus the oldest pending and most recent failure timestamps when present. A non-empty terminal-failure queue changes the overall service status to `degraded`; it does not disable ordinary API access. The response never includes database or attachment paths, event IDs, raw error messages, encrypted payloads or captured content.
+
+The interaction-history endpoint returns the captured message/event timeline in descending timestamp order. It first reads only event IDs and privacy classifications, evaluates `local_read` for each candidate, and loads/decrypts the content only after policy allows it. Secret events are excluded. The response deliberately omits conversation IDs, turn IDs, external chat/thread references, raw metadata, tool arguments and full tool results. Message text is sanitized and capped at 8,000 characters per event. Sensitive events remain encrypted at rest and are available only through the authenticated local owner policy. Pagination accepts `limit` (1–200) and `offset` (0–1,000,000), with a `has_more` flag rather than a total count that could reveal hidden rows.
 
 The pending-memory endpoints are owner-console review operations, not agent tools. The list first reads only each pending record's identifier and classification, checks `local_read` through the Policy Engine, and only then decrypts and returns an authorized `normal` or `sensitive` candidate. Secret memories are excluded from the list; confirm/discard re-read the classification from SQLite and evaluate `local_write` before changing state. Explicit deny policies still override the owner's default permission. A candidate that is no longer pending returns HTTP 409; successful decisions return 204 and retain the memory's provenance/state history.
 
