@@ -63,6 +63,9 @@ func RestoreSystemBackup(ctx context.Context, archivePath, destination string) (
 	if err != nil {
 		return SystemBackupRestoreSummary{}, fmt.Errorf("reopen verified backup ZIP: %w", err)
 	}
+	if len(archiveReader.File) < 2 || len(archiveReader.File) > maxSystemBackupEntries {
+		return SystemBackupRestoreSummary{}, errors.New("backup archive changed to an invalid number of entries")
+	}
 
 	zipFiles := make(map[string]*zip.File, len(archiveReader.File))
 	for _, file := range archiveReader.File {
