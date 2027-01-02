@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -115,6 +117,110 @@ func TestHealthReportsDatabaseAndCaptureQueue(t *testing.T) {
 	}
 	if strings.Contains(response.Body.String(), "private-test-payload") || strings.Contains(response.Body.String(), "health-capture-1") {
 		t.Fatalf("health response exposed capture content or identifiers: %s", response.Body.String())
+	}
+}
+
+func TestPendingMemoryReviewUsesPolicyAndPreservesLifecycle(t *testing.T) {
+	service, db, keyring := newAPITestServer(t)
+	ctx := context.Background()
+	candidates := []storage.MemoryInput{
+		{ID: "review-normal", Type: "fact", Topic: "project", Content: "PicoPersonal has a local owner console."},
+		{ID: "review-sensitive", Type: "preference", Topic: "private", Content: "Sensitive memory content.", Classification: "sensitive"},
+		{ID: "review-secret", Type: "fact", Topic: "secret", Content: "Secret memory content.", Classification: "secret"},
+	}
+	for _, candidate := range candidates {
+		if _, err := db.CreatePendingMemory(ctx, candidate, keyring); err != nil {
+			t.Fatalf("CreatePendingMemory(%s) error = %v", candidate.ID, err)
+		}
+	}
+
+	unauthorized := apiRequest(service.Handler(), http.MethodGet, "/api/v1/memories/pending", nil, false)
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated memory review status = %d, want 401", unauthorized.Code)
+	}
+	listed := apiRequest(service.Handler(), http.MethodGet, "/api/v1/memories/pending?limit=20", nil, true)
+	if listed.Code != http.StatusOK {
+		t.Fatalf("pending memory list status = %d, body = %s", listed.Code, listed.Body.String())
+	}
+	var records []memoryReviewResponse
+	if err := json.Unmarshal(listed.Body.Bytes(), &records); err != nil {
+		t.Fatalf("decode pending memory list: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("pending memory count = %d, want normal and sensitive only: %+v", len(records), records)
+	}
+	foundNormal, foundSensitive := false, false
+	for _, record := range records {
+		switch record.ID {
+		case "review-normal":
+			foundNormal = record.Classification == "normal" && record.State == ""
+		case "review-sensitive":
+			foundSensitive = record.Classification == "sensitive" && record.Content == "Sensitive memory content."
+		}
+	}
+	if !foundNormal || !foundSensitive {
+		t.Fatalf("pending review records missing expected normal/sensitive memory: %+v", records)
+	}
+	if strings.Contains(listed.Body.String(), "review-secret") || strings.Contains(listed.Body.String(), "Secret memory content.") {
+		t.Fatalf("secret memory was exposed by review API: %s", listed.Body.String())
+	}
+
+	confirmed := apiRequest(service.Handler(), http.MethodPost, "/api/v1/memories/review-normal/confirm", nil, true)
+	if confirmed.Code != http.StatusNoContent {
+		t.Fatalf("confirm memory status = %d, body = %s", confirmed.Code, confirmed.Body.String())
+	}
+	discarded := apiRequest(service.Handler(), http.MethodPost, "/api/v1/memories/review-sensitive/discard", nil, true)
+	if discarded.Code != http.StatusNoContent {
+		t.Fatalf("discard sensitive memory status = %d, body = %s", discarded.Code, discarded.Body.String())
+	}
+	secretDecision := apiRequest(service.Handler(), http.MethodPost, "/api/v1/memories/review-secret/confirm", nil, true)
+	if secretDecision.Code != http.StatusForbidden {
+		t.Fatalf("secret memory confirmation status = %d, want 403", secretDecision.Code)
+	}
+	repeated := apiRequest(service.Handler(), http.MethodPost, "/api/v1/memories/review-normal/confirm", nil, true)
+	if repeated.Code != http.StatusConflict {
+		t.Fatalf("repeated confirmation status = %d, want 409", repeated.Code)
+	}
+
+	for id, expectedState := range map[string]string{
+		"review-normal": "confirmed",
+		"review-sensitive": "discarded",
+		"review-secret": "pending",
+	} {
+		record, err := db.GetMemory(ctx, id, keyring)
+		if err != nil || record.State != expectedState {
+			t.Fatalf("memory %q state = %q, expected %q (error %v)", id, record.State, expectedState, err)
+		}
+	}
+	remaining := apiRequest(service.Handler(), http.MethodGet, "/api/v1/memories/pending", nil, true)
+	if remaining.Code != http.StatusOK || strings.Contains(remaining.Body.String(), "review-normal") || strings.Contains(remaining.Body.String(), "review-sensitive") {
+		t.Fatalf("resolved memories remained in the pending queue: status=%d body=%s", remaining.Code, remaining.Body.String())
+	}
+}
+
+func TestPendingMemoryReviewRespectsExplicitReadDenial(t *testing.T) {
+	service, db, _ := newAPITestServer(t)
+	ctx := context.Background()
+	if _, err := db.CreatePendingMemory(ctx, storage.MemoryInput{
+		ID: "review-denied", Type: "fact", Content: "This candidate must remain hidden.",
+	}, nil); err != nil {
+		t.Fatalf("CreatePendingMemory() error = %v", err)
+	}
+	digest := sha256.Sum256([]byte("review-denied"))
+	resourceID := "r." + hex.EncodeToString(digest[:16])
+	if err := db.SaveAccessPolicy(ctx, storage.AccessPolicyRecord{
+		ID: "deny-pending-memory-review", Principal: "admin", ResourceType: "memory",
+		ResourceID: resourceID, Classification: "normal", Action: "local_read",
+		Effect: "deny", Priority: 100, ConditionsJSON: "{}",
+	}); err != nil {
+		t.Fatalf("SaveAccessPolicy() error = %v", err)
+	}
+	response := apiRequest(service.Handler(), http.MethodGet, "/api/v1/memories/pending", nil, true)
+	if response.Code != http.StatusOK {
+		t.Fatalf("memory review status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), "review-denied") || strings.Contains(response.Body.String(), "This candidate must remain hidden.") {
+		t.Fatalf("explicitly denied memory was exposed: %s", response.Body.String())
 	}
 }
 
