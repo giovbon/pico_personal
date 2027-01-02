@@ -66,7 +66,7 @@ func VerifySystemBackup(ctx context.Context, archivePath string) (SystemBackupVe
 		if err := validateSystemBackupZipPath(file.Name); err != nil {
 			return SystemBackupVerification{}, err
 		}
-		if file.FileInfo().IsDir() || file.Mode()&os.ModeSymlink != 0 {
+		if !file.Mode().IsRegular() {
 			return SystemBackupVerification{}, fmt.Errorf("backup entry %q is not a regular file", file.Name)
 		}
 		if _, exists := zipFiles[file.Name]; exists {
