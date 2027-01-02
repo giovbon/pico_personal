@@ -40,20 +40,3 @@ func (db *DB) GetTaskClassification(ctx context.Context, id string) (string, err
 	}
 	return classification, nil
 }
-
-func (db *DB) GetAttachmentClassification(ctx context.Context, id string) (string, error) {
-	if db == nil || db.sql == nil {
-		return "", errors.New("database is not open")
-	}
-	var classification string
-	err := db.sql.QueryRowContext(ctx,
-		"SELECT classification FROM attachments WHERE id = ?", id,
-	).Scan(&classification)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrAttachmentNotFound
-	}
-	if err != nil {
-		return "", fmt.Errorf("read attachment classification: %w", err)
-	}
-	return classification, nil
-}

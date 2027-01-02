@@ -1,9 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
 import type { JSX } from "preact";
-import { api, formatBytes, formatDate, type APIError } from "./api";
+import { api, formatDate, type APIError } from "./api";
+import { Attachments, AttachmentRow, type AttachmentRecord } from "./attachments";
 import { SystemPage } from "./system";
 
-type Section = "overview" | "documents" | "memories" | "tasks" | "history" | "search" | "audit" | "system";
+type Section = "overview" | "attachments" | "documents" | "memories" | "tasks" | "history" | "search" | "audit" | "system";
 
 type Health = {
   status: string;
@@ -43,16 +44,6 @@ type TaskRecord = {
   classification: string;
   created_at: string;
   updated_at: string;
-};
-
-type AttachmentRecord = {
-  id: string;
-  document_id?: string;
-  file_name: string;
-  media_type: string;
-  size_bytes: number;
-  classification: string;
-  created_at: string;
 };
 
 type AuditEntry = {
@@ -116,6 +107,7 @@ const NAV_ITEMS: Array<{ id: Section; label: string; glyph: string }> = [
   { id: "overview", label: "Visão geral", glyph: "◫" },
   { id: "documents", label: "Documentos", glyph: "▤" },
   { id: "memories", label: "Memórias", glyph: "◈" },
+  { id: "attachments", label: "Anexos", glyph: "⇩" },
   { id: "tasks", label: "Tarefas", glyph: "✓" },
   { id: "history", label: "Histórico", glyph: "◷" },
   { id: "search", label: "Pesquisa", glyph: "⌕" },
@@ -459,6 +451,7 @@ function App(): JSX.Element {
               onSaved={() => refresh(false)}
             />
           )}
+          {section === "attachments" && <Attachments token={token} refreshKey={refreshKey} onUnauthorized={logout} />}
           {section === "tasks" && (
             <TasksPage
               tasks={tasks}
@@ -469,7 +462,7 @@ function App(): JSX.Element {
             />
           )}
           {section === "search" && (
-            <SearchPage
+            <SearchPage token={token} onUnauthorized={logout}
               query={searchQuery}
               setQuery={setSearchQuery}
               results={searchResults}
@@ -512,6 +505,7 @@ function App(): JSX.Element {
 function sectionSubtitle(section: Section): string {
   const subtitles: Record<Section, string> = {
     overview: "Uma visão clara do que está acontecendo no seu espaço pessoal.",
+    attachments: "Envie arquivos avulsos ou abra um documento para vincular um anexo.",
     documents: "Notas e documentos armazenados localmente.",
     memories: "Revise candidatos antes de incorporá-los à memória confirmada.",
     tasks: "Acompanhe o trabalho pendente e registre novas tarefas.",
@@ -807,6 +801,7 @@ function DocumentsPage({
             </div>
           </form>
         </section>
+        <Attachments key={selectedDocument.id} parent={selectedDocument} token={token} onUnauthorized={onUnauthorized} />
       </div>
     );
   }
@@ -948,12 +943,15 @@ function TasksPage({
 }
 
 function SearchPage({
+  token, onUnauthorized,
   query,
   setQuery,
   results,
   busy,
   onSearch,
 }: {
+  token: string;
+  onUnauthorized: () => void;
   query: string;
   setQuery: (value: string) => void;
   results: SearchResult | null;
@@ -993,7 +991,7 @@ function SearchPage({
                 <ResultRow key={item.id} glyph="✓" title={item.title} subtitle={`Tarefa · ${item.status}`} />
               ))}
               {results.attachments.map((item) => (
-                <ResultRow key={item.id} glyph="↗" title={item.file_name} subtitle={`Anexo · ${formatBytes(item.size_bytes)} · ${item.media_type}`} />
+                <AttachmentRow key={item.id} item={item} token={token} onUnauthorized={onUnauthorized} />
               ))}
             </div>
           )}

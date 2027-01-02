@@ -140,13 +140,7 @@ func (store *AttachmentStore) Get(ctx context.Context, id string, keyring *secur
 		if err != nil { return AttachmentRecord{}, err }
 		blob, err = keyring.Decrypt(keyID.String, blob, blobAAD)
 		if err != nil { return AttachmentRecord{}, fmt.Errorf("decrypt attachment: %w", err) }
-		metaAAD, err := security.AssociatedData("attachments", record.ID)
-		if err != nil { return AttachmentRecord{}, err }
-		metadata, err := keyring.Decrypt(keyID.String, sealedMetadata, metaAAD)
-		if err != nil { return AttachmentRecord{}, fmt.Errorf("decrypt attachment metadata: %w", err) }
-		var payload sealedAttachmentMetadata
-		if err := json.Unmarshal(metadata, &payload); err != nil { return AttachmentRecord{}, fmt.Errorf("decode attachment metadata: %w", err) }
-		record.FileName, record.MediaType = payload.FileName, payload.MediaType
+		if err := record.openMetadata(keyring,keyID.String,sealedMetadata); err != nil { return AttachmentRecord{}, err }
 	}
 	sum := sha256.Sum256(blob)
 	if int64(len(blob)) != record.SizeBytes || hex.EncodeToString(sum[:]) != record.SHA256 {
@@ -176,13 +170,7 @@ func (store *AttachmentStore) ListForDocument(ctx context.Context, documentID st
 		}
 		if encrypted != 0 {
 			if keyring == nil || !keyID.Valid { return nil, errors.New("encrypted attachment metadata requires its local encryption key") }
-			aad, err := security.AssociatedData("attachments", record.ID)
-			if err != nil { return nil, err }
-			plain, err := keyring.Decrypt(keyID.String, sealedMetadata, aad)
-			if err != nil { return nil, fmt.Errorf("decrypt attachment metadata: %w", err) }
-			var payload sealedAttachmentMetadata
-			if err := json.Unmarshal(plain, &payload); err != nil { return nil, fmt.Errorf("decode attachment metadata: %w", err) }
-			record.FileName, record.MediaType = payload.FileName, payload.MediaType
+			if err := record.openMetadata(keyring,keyID.String,sealedMetadata); err != nil { return nil, err }
 		} else {
 			record.FileName, record.MediaType = fileName.String, mediaType.String
 		}

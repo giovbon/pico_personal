@@ -62,6 +62,7 @@
 - [x] Add [configuration and database administration views](architecture/web-console.md) for search preferences, SQLite size, migrations and integrity checks.
 - [x] Add a basic chronological interaction history view with policy-filtered messages and event summaries.
 - [x] Add basic existing-document editing in the owner console (title, folder and Markdown body, explicit save).
+- [x] List, upload and download standalone and document-linked attachments in the owner console, enforcing document and attachment policies.
 - [x] Add owner-facing pending-memory review queue with policy-protected confirm/discard actions.
 - [x] Add initial lexical search view to the owner console.
 - [ ] Add search across permitted data and admin-only encrypted search.

@@ -67,8 +67,11 @@ The browser shell at `/` and its static assets are served without a token so the
 | GET | `/api/v1/audit` | Paginated, filtered security audit metadata; sensitive fields are redacted |
 | GET | `/api/v1/daily-logs/{YYYY-MM-DD}` | Read a daily log |
 | POST | `/api/v1/daily-logs/{YYYY-MM-DD}/entries` | Append an entry using a caller-supplied idempotency ID |
+| GET | `/api/v1/attachments` | List attachment metadata with optional `document_id`, `limit` (1–200, default 50) and `offset` |
 | POST | `/api/v1/attachments` | Upload multipart field `file`; optional `document_id` and `classification`; maximum 25 MiB |
 | GET | `/api/v1/attachments/{id}` | Download an attachment |
+
+Attachment pages return `items` and `has_more` in descending creation order. Pagination precedes per-record authorization, so a page may contain fewer visible items than requested. The server checks read access to both the attachment and its linked document before decrypting metadata. Listing never reads file contents. Deleted or secret parents and denied records are excluded from listing, search and download. Downloads require the bearer header and verify file size and SHA-256.
 
 The health response checks the migration table and capture-failure queue. It reports the current schema version, applied migration count and aggregate pending/retrying/failed/resolved capture counts, plus the oldest pending and most recent failure timestamps when present. A non-empty terminal-failure queue changes the overall service status to `degraded`; it does not disable ordinary API access. The response never includes database or attachment paths, event IDs, raw error messages, encrypted payloads or captured content.
 

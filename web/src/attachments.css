@@ -1,0 +1,15 @@
+.attachment-form, .attachment-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; color: #bac7d8; font-size: 12px; }
+.attachment-form input[type=file] { flex: 1 1 220px; min-width: 0; max-width: 100%; }
+.attachment-form input::file-selector-button { background: #202a39; color: #dce4ee; padding: 9px 12px; margin-right: 10px; border: 1px solid var(--line); border-radius: 7px; cursor: pointer; }
+.attachment-form label { display: flex; gap: 6px; align-items: center; }
+.attachment-form input[type=checkbox] { accent-color: #e7b17f; }
+.attachments p { color: #a3afbf; font-size: 12px; line-height: 1.5; }
+.attachments [role=status] { color: #e7b17f; }
+.attachment-row small { color: #ffabab; }
+.attachment-pages { justify-content: flex-end; margin-top: 16px; }
+@media(max-width: 520px) {
+  .attachment-form input[type=file] { flex-basis: 100%; }
+  .attachment-form { justify-content: space-between; }
+  .attachment-row .document-icon { display: none; }
+  .attachment-row .document-main span { white-space: normal; }
+}

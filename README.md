@@ -31,7 +31,7 @@ The storage layer now also provides:
 
 The embedded Preact console includes system health, interaction history, memory submission and review, Markdown editing, tasks, audit and search. The [local memory search](docs/architecture/memory-search.md) combines SQLite FTS5 with Pititinga-1 for all queries. Run `./scripts/install-embeddings.sh` once on Linux and restart the API to enable semantic search. FTS5 remains available without model files. The [optional context hook](docs/architecture/memory-context.md) retrieves permitted memories for the Telegram owner before a PicoClaw model call.
 
-The **Sistema** page lets owners save search preferences, inspect SQLite size and migrations, run integrity checks and [create, verify or restore local backups](docs/architecture/backup-restore.md#owner-console). Restores produce an isolated copy on the server. Keep the master key separately. The CLI also supports custom backup paths. Attachment management in the console remains unfinished.
+The **Sistema** page lets owners save search preferences, inspect SQLite size and migrations, run integrity checks and [create, verify or restore local backups](docs/architecture/backup-restore.md#owner-console). Restores produce an isolated copy on the server. Keep the master key separately. The CLI also supports custom backup paths. The **Anexos** page handles standalone uploads and downloads. Open a saved document to attach files directly. The editor preserves unsaved Markdown during uploads.
 
 ## Architecture at a glance
 

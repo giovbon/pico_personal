@@ -234,6 +234,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/v1/audit", s.listAuditEntries)
 	apiMux.HandleFunc("GET /api/v1/daily-logs/{date}", s.getDailyLog)
 	apiMux.HandleFunc("POST /api/v1/daily-logs/{date}/entries", s.appendDailyLogEntry)
+	apiMux.HandleFunc("GET /api/v1/attachments", s.listAttachments)
 	apiMux.HandleFunc("POST /api/v1/attachments", s.uploadAttachment)
 	apiMux.HandleFunc("GET /api/v1/attachments/{id}", s.downloadAttachment)
 	root := http.NewServeMux()
@@ -955,7 +956,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		response.Tasks = append(response.Tasks, mapTask(record))
 	}
 	for _, record := range attachments {
-		if err := s.authorize(r.Context(), policy.ActionLocalRead, "attachment", record.ID, record.Classification); err != nil {
+		if err := s.attachmentRead(r.Context(), storage.AttachmentRef{ID:record.ID, DocumentID:record.DocumentID, Classification:record.Classification}); err != nil {
 			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
 				continue
 			}
@@ -1142,8 +1143,17 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "attachments cannot be added to secret documents through the content API")
 			return
 		}
+		if err := s.authorize(r.Context(), policy.ActionLocalWrite, "document", documentID, parentClassification); err != nil {
+			writePolicyError(w, err)
+			return
+		}
 		if classification == "" || classificationRank(parentClassification) > classificationRank(classification) {
 			classification = parentClassification
+		} else if classification != parentClassification && validClassification(classification, false) {
+			if err := s.authorize(r.Context(), policy.ActionLocalWrite, "document", documentID, classification); err != nil {
+				writePolicyError(w, err)
+				return
+			}
 		}
 	}
 	if classification == "" {
@@ -1157,12 +1167,6 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not create attachment")
 		return
-	}
-	if documentID != "" {
-		if err := s.authorize(r.Context(), policy.ActionLocalWrite, "document", documentID, classification); err != nil {
-			writePolicyError(w, err)
-			return
-		}
 	}
 	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "attachment", id, classification); err != nil {
 		writePolicyError(w, err)
@@ -1185,12 +1189,12 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	classification, err := s.db.GetAttachmentClassification(r.Context(), id)
+	ref, err := s.db.AttachmentRef(r.Context(), id)
 	if err != nil {
 		writeStorageError(w, err)
 		return
 	}
-	if err := s.authorize(r.Context(), policy.ActionLocalRead, "attachment", id, classification); err != nil {
+	if err := s.attachmentRead(r.Context(), ref); err != nil {
 		writePolicyError(w, err)
 		return
 	}
@@ -1199,7 +1203,7 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 		writeStorageError(w, err)
 		return
 	}
-	if record.Classification == "secret" {
+	if record.Classification != ref.Classification || record.DocumentID != ref.DocumentID || record.Classification == "secret" {
 		writeError(w, http.StatusForbidden, "secret attachments are not available through the content API")
 		return
 	}

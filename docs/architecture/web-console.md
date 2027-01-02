@@ -19,6 +19,7 @@ The console provides the following features.
 - owner submission and pending-memory review for normal and sensitive candidates, with policy-protected confirm/discard actions;
 - chronological interaction history with paginated messages and event summaries, excluding secret events and internal platform/conversation identifiers;
 - document listing, Markdown creation and explicit-save editing of existing documents (title, folder and full Markdown body);
+- **Anexos** for paginated browsing, standalone upload and authenticated download. The editor links uploads to the open document independently of Markdown saves. Each file may be up to 25 MiB. Select **Sensível** before upload to encrypt the file and its name. Sensitive documents enforce this setting. Only normal files appear in search results, where **Baixar** downloads the file directly.
 - task listing, creation and completion;
 - lexical search across documents, tasks and attachment metadata, plus [optional hybrid memory search](memory-search.md);
 - filtered audit history with the API's redacted response fields.
