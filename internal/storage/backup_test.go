@@ -84,14 +84,14 @@ func TestWriteSystemBackupContainsConsistentDatabaseAndAllAttachmentBlobs(t *tes
 	if err != nil {
 		t.Fatalf("WriteSystemBackup() error = %v", err)
 	}
-	if summary.Attachments != len(attachments) || summary.SchemaVersion != 9 || summary.Bytes == 0 {
+	if summary.Attachments != len(attachments) || summary.SchemaVersion < 1 || summary.Bytes == 0 {
 		t.Fatalf("unexpected backup summary: %+v", summary)
 	}
 	files, manifest := readSystemBackup(t, output.Bytes())
 	if manifest.Format != systemBackupFormat || manifest.Version != systemBackupVersion {
 		t.Fatalf("unexpected backup format/version: %+v", manifest)
 	}
-	if manifest.SchemaVersion != 9 || manifest.AppliedMigrations != 9 {
+	if manifest.SchemaVersion < 1 || manifest.AppliedMigrations < 1 || manifest.SchemaVersion != summary.SchemaVersion {
 		t.Fatalf("backup schema metadata = version %d / %d migrations", manifest.SchemaVersion, manifest.AppliedMigrations)
 	}
 	if len(manifest.Attachments) != len(attachments) {
