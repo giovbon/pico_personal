@@ -48,7 +48,7 @@ go run ./cmd/pico-personal backup verify --input "$HOME/Backups/pico-personal-YY
 
 Verification checks the ZIP structure, rejects duplicate/unlisted/unsafe paths, validates the versioned manifest and every declared size/SHA-256 checksum, and confirms the SQLite snapshot with `PRAGMA quick_check` and `PRAGMA foreign_key_check`. It also compares the SQLite attachment inventory with the exact set of blobs in the archive. It does not need the master key because it verifies stored bytes without attempting to decrypt them; it cannot prove that a missing or incorrect master key can decrypt the encrypted records.
 
-The command is read-only with respect to the archive and application data. It temporarily extracts only the SQLite file into a private directory for database checks; attachment blobs are streamed through the checksum calculation and are not extracted.
+The command is read-only with respect to the archive and application data. It temporarily extracts only the SQLite file into a private directory for database checks; attachment blobs are streamed through the checksum calculation and are not extracted. The manifest is not digitally signed: SHA-256 checks detect accidental corruption and mismatch with the manifest, but do not prove who created the archive or prevent an attacker from rebuilding both the contents and manifest. Keep backups in trusted storage.
 
 ## Restore to a new directory
 
