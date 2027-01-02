@@ -909,8 +909,15 @@ function MemoryReviewPage({
       setRecords((current) => current.filter((item) => item.id !== record.id));
       onNotice(decision === "confirm" ? "Memória confirmada." : "Memória descartada.");
     } catch (cause) {
-      if ((cause as APIError).status === 401) onUnauthorized();
-      else onError(cause instanceof Error ? cause.message : "Não foi possível atualizar a memória.");
+      const status = (cause as APIError).status;
+      if (status === 401) {
+        onUnauthorized();
+      } else if (status === 409) {
+        await load();
+        onNotice("A memória já foi revisada. A fila foi atualizada.");
+      } else {
+        onError(cause instanceof Error ? cause.message : "Não foi possível atualizar a memória.");
+      }
     } finally {
       setWorkingId("");
     }
