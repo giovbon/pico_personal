@@ -108,6 +108,19 @@ func TestBackupCreatePublishesPrivateArchiveWithoutOverwriting(t *testing.T) {
 	if err := runBackup(ctx, []string{"verify", "--input", invalidPath}); err == nil {
 		t.Fatal("backup verify accepted an invalid ZIP archive")
 	}
+	restoreDirectory := filepath.Join(root, "restored-data")
+	if err := runBackup(ctx, []string{"restore", "--input", outputPath, "--directory", restoreDirectory}); err != nil {
+		t.Fatalf("backup restore rejected a valid archive: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(restoreDirectory, "personal.db")); err != nil {
+		t.Fatalf("CLI restore did not publish the SQLite database: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(restoreDirectory, "attachments")); err != nil {
+		t.Fatalf("CLI restore did not publish the attachment directory: %v", err)
+	}
+	if err := runBackup(ctx, []string{"restore", "--input", outputPath, "--directory", restoreDirectory}); err == nil {
+		t.Fatal("backup restore overwrote an existing destination")
+	}
 
 	original, err := os.ReadFile(outputPath)
 	if err != nil {
