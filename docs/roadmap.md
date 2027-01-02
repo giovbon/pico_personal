@@ -60,7 +60,7 @@
 - [x] Add authenticated system-health status for SQLite migrations and capture retry queue, surfaced in the owner dashboard.
 - [ ] Add backup and restore controls, including integrity and recovery validation.
   - [x] Create a private system-backup ZIP with a consistent SQLite snapshot and every referenced attachment blob.
-  - [ ] Add offline backup inspection and checksum/integrity verification.
+  - [x] Add offline backup inspection, checksums, SQLite integrity and attachment-inventory verification.
   - [ ] Restore to new, empty database and attachment destinations after full pre-validation.
 - [x] Embed the compiled frontend assets in the Go binary.
 

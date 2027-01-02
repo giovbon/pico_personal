@@ -98,6 +98,16 @@ func TestBackupCreatePublishesPrivateArchiveWithoutOverwriting(t *testing.T) {
 	if attachmentEntries != 1 {
 		t.Fatalf("attachment entry count = %d, want 1", attachmentEntries)
 	}
+	if err := runBackup(ctx, []string{"verify", "--input", outputPath}); err != nil {
+		t.Fatalf("backup verify rejected a backup created by the same CLI: %v", err)
+	}
+	invalidPath := filepath.Join(root, "backups", "invalid.zip")
+	if err := os.WriteFile(invalidPath, []byte("not a ZIP archive"), 0o600); err != nil {
+		t.Fatalf("write invalid archive: %v", err)
+	}
+	if err := runBackup(ctx, []string{"verify", "--input", invalidPath}); err == nil {
+		t.Fatal("backup verify accepted an invalid ZIP archive")
+	}
 
 	original, err := os.ReadFile(outputPath)
 	if err != nil {
