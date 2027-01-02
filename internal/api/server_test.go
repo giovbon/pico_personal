@@ -524,3 +524,129 @@ func TestStrictJSONAndInvalidClassificationAreRejected(t *testing.T) {
 		t.Fatalf("invalid task status = %d, want 400", invalidTaskStatus.Code)
 	}
 }
+
+
+func TestInteractionHistoryRequiresAuthenticationAndReturnsOnlyPolicyAllowedNonSecretEvents(t *testing.T) {
+	service, db, keyring := newAPITestServer(t)
+	ctx := context.Background()
+	conversationID, err := db.EnsureConversation(ctx, storage.ConversationInput{
+		ID: "conversation-history-private",
+		Channel: "telegram",
+		ExternalChatRef: "opaque-chat-reference-history",
+		ExternalThreadRef: "opaque-thread-reference-history",
+	})
+	if err != nil {
+		t.Fatalf("EnsureConversation() error = %v", err)
+	}
+	base := time.Now().UTC()
+	events := []storage.InteractionInput{
+		{
+			ID: "history-api-normal", ConversationID: conversationID, TurnID: "private-turn-normal",
+			EventType: "user_message", Actor: "user", Content: "A normal interaction in the local workspace.",
+			CreatedAt: base,
+		},
+		{
+			ID: "history-api-sensitive", ConversationID: conversationID, TurnID: "private-turn-sensitive",
+			EventType: "assistant_message", Actor: "assistant", Content: "Contact person@example.com about the private note.",
+			Classification: "sensitive", CreatedAt: base.Add(time.Second),
+		},
+		{
+			ID: "history-api-secret", ConversationID: conversationID, TurnID: "private-turn-secret",
+			EventType: "user_message", Actor: "user", Content: "secret history payload must never be returned",
+			Classification: "secret", CreatedAt: base.Add(2 * time.Second),
+		},
+	}
+	for _, event := range events {
+		if _, err := db.InsertInteractionEvent(ctx, event, keyring); err != nil {
+			t.Fatalf("InsertInteractionEvent(%s) error = %v", event.ID, err)
+		}
+	}
+
+	unauthorized := apiRequest(service.Handler(), http.MethodGet, "/api/v1/history", nil, false)
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated history status = %d, want 401", unauthorized.Code)
+	}
+	first := apiRequest(service.Handler(), http.MethodGet, "/api/v1/history?limit=1&offset=0", nil, true)
+	if first.Code != http.StatusOK {
+		t.Fatalf("first history page status = %d, body = %s", first.Code, first.Body.String())
+	}
+	var firstPage historyPageResponse
+	if err := json.Unmarshal(first.Body.Bytes(), &firstPage); err != nil {
+		t.Fatalf("decode first history page: %v", err)
+	}
+	if len(firstPage.Events) != 1 || firstPage.Events[0].ID != "history-api-sensitive" ||
+		firstPage.Events[0].Classification != "sensitive" ||
+		!strings.Contains(firstPage.Events[0].Content, "person@example.com") || !firstPage.HasMore {
+		t.Fatalf("unexpected first history page: %+v", firstPage)
+	}
+	second := apiRequest(service.Handler(), http.MethodGet, "/api/v1/history?limit=1&offset=1", nil, true)
+	if second.Code != http.StatusOK {
+		t.Fatalf("second history page status = %d, body = %s", second.Code, second.Body.String())
+	}
+	var secondPage historyPageResponse
+	if err := json.Unmarshal(second.Body.Bytes(), &secondPage); err != nil {
+		t.Fatalf("decode second history page: %v", err)
+	}
+	if len(secondPage.Events) != 1 || secondPage.Events[0].ID != "history-api-normal" || secondPage.HasMore {
+		t.Fatalf("unexpected second history page: %+v", secondPage)
+	}
+
+	all := apiRequest(service.Handler(), http.MethodGet, "/api/v1/history?limit=20", nil, true)
+	if all.Code != http.StatusOK {
+		t.Fatalf("all history status = %d, body = %s", all.Code, all.Body.String())
+	}
+	body := all.Body.String()
+	if strings.Contains(body, "history-api-secret") ||
+		strings.Contains(body, "secret history payload") ||
+		strings.Contains(body, "conversation-history-private") ||
+		strings.Contains(body, "private-turn-") ||
+		strings.Contains(body, "opaque-chat-reference-history") ||
+		strings.Contains(body, "opaque-thread-reference-history") {
+		t.Fatalf("history response disclosed secret or conversation identifiers: %s", body)
+	}
+}
+
+func TestInteractionHistoryAppliesExplicitDenyBeforeDecrypting(t *testing.T) {
+	service, db, keyring := newAPITestServer(t)
+	ctx := context.Background()
+	conversationID, err := db.EnsureConversation(ctx, storage.ConversationInput{
+		ID: "conversation-history-denied", Channel: "telegram",
+		ExternalChatRef: "opaque-chat-reference-denied",
+	})
+	if err != nil {
+		t.Fatalf("EnsureConversation() error = %v", err)
+	}
+	eventID := "history-explicit-deny"
+	if _, err := db.InsertInteractionEvent(ctx, storage.InteractionInput{
+		ID: eventID, ConversationID: conversationID, TurnID: "private-turn-denied",
+		EventType: "assistant_message", Actor: "assistant",
+		Content: "This encrypted content must be hidden.",
+		Classification: "sensitive", CreatedAt: time.Now().UTC(),
+	}, keyring); err != nil {
+		t.Fatalf("InsertInteractionEvent() error = %v", err)
+	}
+	digest := sha256.Sum256([]byte(eventID))
+	resourceID := "r." + hex.EncodeToString(digest[:16])
+	if err := db.SaveAccessPolicy(ctx, storage.AccessPolicyRecord{
+		ID: "deny-history-event", Principal: "admin", ResourceType: "interaction_event",
+		ResourceID: resourceID, Classification: "sensitive", Action: "local_read",
+		Effect: "deny", Priority: 100, ConditionsJSON: "{}",
+	}); err != nil {
+		t.Fatalf("SaveAccessPolicy() error = %v", err)
+	}
+	// Corrupt the ciphertext after the deny rule exists. A policy-aware read
+	// must skip the event before attempting decryption.
+	if _, err := db.SQL().ExecContext(ctx,
+		"UPDATE interaction_events SET sealed_payload = ? WHERE id = ?",
+		[]byte("invalid ciphertext"), eventID,
+	); err != nil {
+		t.Fatalf("corrupt denied event ciphertext: %v", err)
+	}
+	response := apiRequest(service.Handler(), http.MethodGet, "/api/v1/history", nil, true)
+	if response.Code != http.StatusOK {
+		t.Fatalf("history read with explicit deny status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), eventID) || strings.Contains(response.Body.String(), "This encrypted content must be hidden.") {
+		t.Fatalf("explicitly denied interaction event was returned: %s", response.Body.String())
+	}
+}
