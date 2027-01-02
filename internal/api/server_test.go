@@ -282,6 +282,13 @@ func TestDocumentsTasksAndPolicyProtectedSecretRecords(t *testing.T) {
 	if updateDocument.Code != http.StatusOK {
 		t.Fatalf("update document status = %d, body = %s", updateDocument.Code, updateDocument.Body.String())
 	}
+	var updatedDocument documentResponse
+	if err := json.Unmarshal(updateDocument.Body.Bytes(), &updatedDocument); err != nil {
+		t.Fatalf("decode updated document: %v", err)
+	}
+	if updatedDocument.Title != "API architecture v2" || updatedDocument.Content != "Build authenticated endpoints with audit." {
+		t.Fatalf("document content was not updated: %+v", updatedDocument)
+	}
 
 	createTask := apiRequest(handler, http.MethodPost, "/api/v1/tasks",
 		strings.NewReader(`{"title":"Review API tests","details":"Verify policy and auth","status":"open"}`), true)
@@ -365,6 +372,15 @@ func TestSensitiveContentCanBeReadLocallyButIsEncryptedAtRest(t *testing.T) {
 	read := apiRequest(handler, http.MethodGet, "/api/v1/documents/"+record.ID, nil, true)
 	if read.Code != http.StatusOK || !strings.Contains(read.Body.String(), "personal sensitive text") {
 		t.Fatalf("local sensitive read status = %d, body = %s", read.Code, read.Body.String())
+	}
+	updated := apiRequest(handler, http.MethodPut, "/api/v1/documents/"+record.ID,
+		strings.NewReader(`{"title":"Private note updated","folder":"private","content":"updated private text"}`), true)
+	if updated.Code != http.StatusOK || !strings.Contains(updated.Body.String(), `"classification":"sensitive"`) {
+		t.Fatalf("sensitive document update status = %d, body = %s", updated.Code, updated.Body.String())
+	}
+	readUpdated := apiRequest(handler, http.MethodGet, "/api/v1/documents/"+record.ID, nil, true)
+	if readUpdated.Code != http.StatusOK || !strings.Contains(readUpdated.Body.String(), "updated private text") {
+		t.Fatalf("updated sensitive document read status = %d, body = %s", readUpdated.Code, readUpdated.Body.String())
 	}
 }
 
