@@ -57,7 +57,8 @@
 - [ ] Add configuration, memory, history, full document editing and database administration views.
 - [x] Add initial lexical search view to the owner console.
 - [ ] Add search across permitted data and admin-only encrypted search.
-- [ ] Add health, backup and restore controls.
+- [x] Add authenticated system-health status for SQLite migrations and capture retry queue, surfaced in the owner dashboard.
+- [ ] Add backup and restore controls, including integrity and recovery validation.
 - [x] Embed the compiled frontend assets in the Go binary.
 
 ## Release gates

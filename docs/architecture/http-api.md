@@ -41,7 +41,7 @@ The browser shell at `/` and its static assets are served without a token so the
 
 | Method | Path | Behavior |
 |---|---|---|
-| GET | `/api/v1/health` | Authenticated health status |
+| GET | `/api/v1/health` | Authenticated SQLite migration and capture-queue health status |
 | GET | `/api/v1/documents` | Paginated documents; optional `folder`, `limit`, `offset` |
 | POST | `/api/v1/documents` | Create a Markdown document |
 | GET | `/api/v1/documents/{id}` | Read a document |
@@ -57,6 +57,8 @@ The browser shell at `/` and its static assets are served without a token so the
 | POST | `/api/v1/daily-logs/{YYYY-MM-DD}/entries` | Append an entry using a caller-supplied idempotency ID |
 | POST | `/api/v1/attachments` | Upload multipart field `file`; optional `document_id` and `classification`; maximum 25 MiB |
 | GET | `/api/v1/attachments/{id}` | Download an attachment |
+
+The health response checks the migration table and capture-failure queue. It reports the current schema version, applied migration count and aggregate pending/retrying/failed/resolved capture counts, plus the oldest pending and most recent failure timestamps when present. A non-empty terminal-failure queue changes the overall service status to `degraded`; it does not disable ordinary API access. The response never includes database or attachment paths, event IDs, raw error messages, encrypted payloads or captured content.
 
 Document JSON fields: `title`, `folder`, `content`, optional `classification` (`normal` or `sensitive`). Task fields: `title`, `details`, `status`, optional RFC 3339 `due_at` and optional `classification`. Daily log entry fields: `id` and `content`; the same ID/date pair is idempotent.
 

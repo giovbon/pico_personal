@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/giovbon/pico_personal/internal/security"
 	"github.com/giovbon/pico_personal/internal/storage"
@@ -80,6 +81,40 @@ func TestBearerAuthenticationAndSecurityHeaders(t *testing.T) {
 	handler.ServeHTTP(response, wrong)
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("invalid bearer token status = %d, want 401", response.Code)
+	}
+}
+
+func TestHealthReportsDatabaseAndCaptureQueue(t *testing.T) {
+	service, db, keyring := newAPITestServer(t)
+	if err := db.SaveCaptureFailure(context.Background(), storage.CaptureFailureInput{
+		ID: "health-capture-1",
+		EventKind: "hook.runtime_event",
+		Payload: []byte(`{"event":"private-test-payload"}`),
+		LastErrorCode: "storage_unavailable",
+		NextAttemptAt: time.Now().UTC().Add(time.Hour),
+	}, keyring); err != nil {
+		t.Fatalf("SaveCaptureFailure() error = %v", err)
+	}
+
+	response := apiRequest(service.Handler(), http.MethodGet, "/api/v1/health", nil, true)
+	if response.Code != http.StatusOK {
+		t.Fatalf("health status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var result healthResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode health response: %v", err)
+	}
+	if result.Status != "ok" || result.Service != "pico-personal" {
+		t.Fatalf("unexpected service health: %+v", result)
+	}
+	if result.Database.Status != "ok" || result.Database.SchemaVersion < 1 || result.Database.AppliedMigrations < 1 {
+		t.Fatalf("database health is incomplete: %+v", result.Database)
+	}
+	if result.Capture.Pending != 1 || result.Capture.Retrying != 0 || result.Capture.Failed != 0 {
+		t.Fatalf("unexpected capture queue health: %+v", result.Capture)
+	}
+	if strings.Contains(response.Body.String(), "private-test-payload") || strings.Contains(response.Body.String(), "health-capture-1") {
+		t.Fatalf("health response exposed capture content or identifiers: %s", response.Body.String())
 	}
 }
 

@@ -120,6 +120,28 @@ type auditPageResponse struct {
 	Offset int `json:"offset"`
 }
 
+type healthDatabaseResponse struct {
+	Status string `json:"status"`
+	SchemaVersion int `json:"schema_version"`
+	AppliedMigrations int `json:"applied_migrations"`
+}
+
+type captureHealthResponse struct {
+	Pending int `json:"pending"`
+	Retrying int `json:"retrying"`
+	Failed int `json:"failed"`
+	Resolved int `json:"resolved"`
+	OldestPendingAt *time.Time `json:"oldest_pending_at,omitempty"`
+	LastFailureAt *time.Time `json:"last_failure_at,omitempty"`
+}
+
+type healthResponse struct {
+	Status string `json:"status"`
+	Service string `json:"service"`
+	Database healthDatabaseResponse `json:"database"`
+	Capture captureHealthResponse `json:"capture"`
+}
+
 func NewServer(db *storage.DB, keyring *security.Keyring, attachmentDirectory, token string) (*Server, error) {
 	if db == nil {
 		return nil, errors.New("API requires an open database")
@@ -197,7 +219,47 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestTimeout, "request cancelled")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status":"ok", "service":"pico-personal"})
+
+	schema, err := s.db.Status(r.Context())
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "database health check failed")
+		return
+	}
+
+	response := healthResponse{
+		Status: "ok",
+		Service: "pico-personal",
+		Database: healthDatabaseResponse{
+			Status: "ok",
+			SchemaVersion: schema.CurrentVersion,
+			AppliedMigrations: schema.AppliedMigrations,
+		},
+	}
+	if !schema.Initialized {
+		response.Status = "degraded"
+		response.Database.Status = "not_initialized"
+		writeJSON(w, http.StatusServiceUnavailable, response)
+		return
+	}
+
+	capture, err := s.db.CaptureHealth(r.Context())
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "capture health check failed")
+		return
+	}
+	response.Capture = captureHealthResponse{
+		Pending: capture.Pending,
+		Retrying: capture.Retrying,
+		Failed: capture.Failed,
+		Resolved: capture.Resolved,
+		OldestPendingAt: capture.OldestPendingAt,
+		LastFailureAt: capture.LastFailureAt,
+	}
+	if capture.Failed > 0 {
+		response.Status = "degraded"
+	}
+
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) authorize(ctx context.Context, action policy.Action, resourceType, resourceID, classification string) error {
