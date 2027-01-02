@@ -38,8 +38,18 @@ The output file is created with owner-only permissions (`0600`). A new output di
 
 The backup command requires an initialized, file-backed database. It does not run migrations or modify application records. An in-memory database is not eligible for system backup.
 
-## Integrity and recovery status
+## Verify a backup
 
-This first increment creates the archive and stores checksums in its manifest. It does not yet provide an offline `backup verify` command or a system restore command. Do not treat successful creation alone as a complete disaster-recovery test.
+Run the read-only verification command after creating or copying a backup:
 
-The next increments add standalone ZIP/manifest/checksum/database integrity verification, followed by restore into new empty destinations only. Restore must validate the entire archive before publishing either destination and must never overwrite an existing database or attachment directory.
+```sh
+go run ./cmd/pico-personal backup verify --input "$HOME/Backups/pico-personal-YYYY-MM-DD-HHMMSS.zip"
+```
+
+Verification checks the ZIP structure, rejects duplicate/unlisted/unsafe paths, validates the versioned manifest and every declared size/SHA-256 checksum, and confirms the SQLite snapshot with `PRAGMA quick_check` and `PRAGMA foreign_key_check`. It also compares the SQLite attachment inventory with the exact set of blobs in the archive. It does not need the master key because it verifies stored bytes without attempting to decrypt them; it cannot prove that a missing or incorrect master key can decrypt the encrypted records.
+
+The command is read-only with respect to the archive and application data. It temporarily extracts only the SQLite file into a private directory for database checks; attachment blobs are streamed through the checksum calculation and are not extracted.
+
+## Restore status
+
+Restore is not implemented yet. The next increment will restore only into a new, empty destination after full pre-validation, and will never overwrite an existing database or attachment directory.
