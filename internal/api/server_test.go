@@ -542,7 +542,7 @@ func TestInteractionHistoryRequiresAuthenticationAndReturnsOnlyPolicyAllowedNonS
 	events := []storage.InteractionInput{
 		{
 			ID: "history-api-normal", ConversationID: conversationID, TurnID: "private-turn-normal",
-			EventType: "user_message", Actor: "user", Content: "A normal interaction in the local workspace.",
+			EventType: "user_message", Actor: "user", Content: "A normal interaction; token=super-secret-value.",
 			CreatedAt: base,
 		},
 		{
@@ -600,6 +600,9 @@ func TestInteractionHistoryRequiresAuthenticationAndReturnsOnlyPolicyAllowedNonS
 	body := all.Body.String()
 	if strings.Contains(body, "history-api-normal") || strings.Contains(body, "history-api-sensitive") {
 		t.Fatalf("history response disclosed stored event identifiers: %s", body)
+	}
+	if strings.Contains(body, "super-secret-value") || !strings.Contains(body, "token=[REDACTED]") {
+		t.Fatalf("history response did not redact credential-like text: %s", body)
 	}
 	if strings.Contains(body, "history-api-secret") ||
 		strings.Contains(body, "secret history payload") ||
