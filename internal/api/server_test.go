@@ -574,7 +574,8 @@ func TestInteractionHistoryRequiresAuthenticationAndReturnsOnlyPolicyAllowedNonS
 	if err := json.Unmarshal(first.Body.Bytes(), &firstPage); err != nil {
 		t.Fatalf("decode first history page: %v", err)
 	}
-	if len(firstPage.Events) != 1 || firstPage.Events[0].ID != "history-api-sensitive" ||
+	if len(firstPage.Events) != 1 || len(firstPage.Events[0].ID) != 64 ||
+		firstPage.Events[0].ID == "history-api-sensitive" ||
 		firstPage.Events[0].Classification != "sensitive" ||
 		!strings.Contains(firstPage.Events[0].Content, "person@example.com") || !firstPage.HasMore {
 		t.Fatalf("unexpected first history page: %+v", firstPage)
@@ -587,7 +588,8 @@ func TestInteractionHistoryRequiresAuthenticationAndReturnsOnlyPolicyAllowedNonS
 	if err := json.Unmarshal(second.Body.Bytes(), &secondPage); err != nil {
 		t.Fatalf("decode second history page: %v", err)
 	}
-	if len(secondPage.Events) != 1 || secondPage.Events[0].ID != "history-api-normal" || secondPage.HasMore {
+	if len(secondPage.Events) != 1 || len(secondPage.Events[0].ID) != 64 ||
+		secondPage.Events[0].ID == "history-api-normal" || secondPage.HasMore {
 		t.Fatalf("unexpected second history page: %+v", secondPage)
 	}
 
@@ -596,6 +598,9 @@ func TestInteractionHistoryRequiresAuthenticationAndReturnsOnlyPolicyAllowedNonS
 		t.Fatalf("all history status = %d, body = %s", all.Code, all.Body.String())
 	}
 	body := all.Body.String()
+	if strings.Contains(body, "history-api-normal") || strings.Contains(body, "history-api-sensitive") {
+		t.Fatalf("history response disclosed stored event identifiers: %s", body)
+	}
 	if strings.Contains(body, "history-api-secret") ||
 		strings.Contains(body, "secret history payload") ||
 		strings.Contains(body, "conversation-history-private") ||
