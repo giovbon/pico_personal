@@ -16,6 +16,7 @@ import (
 // DB wraps the SQLite connection and the PicoPersonal schema lifecycle.
 type DB struct {
 	sql *sql.DB
+	path string
 }
 
 // Status describes the schema state without modifying the database.
@@ -33,6 +34,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	}
 
 	dsn := path
+	databasePath := ""
 	inMemory := path == ":memory:"
 	if !inMemory {
 		absolute, err := filepath.Abs(path)
@@ -43,6 +45,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 			return nil, fmt.Errorf("create database directory: %w", err)
 		}
 		dsn = (&url.URL{Scheme: "file", Path: filepath.ToSlash(absolute)}).String()
+		databasePath = absolute
 	}
 
 	conn, err := sql.Open("sqlite", dsn)
@@ -57,7 +60,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	conn.SetMaxIdleConns(1)
 	conn.SetConnMaxLifetime(0)
 
-	db := &DB{sql: conn}
+	db := &DB{sql: conn, path: databasePath}
 	if err := conn.PingContext(ctx); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("connect to SQLite database: %w", err)
