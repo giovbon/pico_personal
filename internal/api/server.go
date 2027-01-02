@@ -791,7 +791,7 @@ func (s *Server) listInteractionHistory(w http.ResponseWriter, r *http.Request) 
 			Actor: record.Actor,
 			Content: safeContent,
 			Classification: record.Classification,
-			Channel: record.Channel,
+			Channel: safeAuditIdentifier(record.Channel),
 			CreatedAt: record.CreatedAt,
 		})
 	}
