@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"os/exec"
 	"os/signal"
 	"sort"
@@ -54,6 +55,8 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	case "db":
 		return runDB(ctx, args[1:])
+	case "backup":
+		return runBackup(ctx, args[1:])
 	case "security":
 		return runSecurity(args[1:])
 	case "hook":
@@ -118,6 +121,108 @@ func runDB(ctx context.Context, args []string) error {
 	default:
 		return fmt.Errorf("unknown database command %q", command)
 	}
+}
+
+func runBackup(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "create" {
+		return errors.New("expected backup command: create")
+	}
+	flags := flag.NewFlagSet("backup create", flag.ContinueOnError)
+	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
+	attachmentPath := flags.String("attachments", defaultAttachmentPath(), "attachment storage directory")
+	outputPath := flags.String("output", "", "new backup ZIP file path (required; existing files are never overwritten)")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("backup create does not accept positional arguments")
+	}
+	if strings.TrimSpace(*outputPath) == "" {
+		return errors.New("backup create requires --output")
+	}
+
+	absoluteDB, err := filepath.Abs(*dbPath)
+	if err != nil {
+		return fmt.Errorf("resolve database path: %w", err)
+	}
+	absoluteAttachments, err := filepath.Abs(*attachmentPath)
+	if err != nil {
+		return fmt.Errorf("resolve attachment directory: %w", err)
+	}
+	absoluteOutput, err := filepath.Abs(*outputPath)
+	if err != nil {
+		return fmt.Errorf("resolve backup output path: %w", err)
+	}
+	if absoluteOutput == absoluteDB {
+		return errors.New("backup output cannot be the SQLite database path")
+	}
+	if pathIsWithin(absoluteAttachments, absoluteOutput) {
+		return errors.New("backup output cannot be placed inside the attachment storage directory")
+	}
+	if _, err := os.Lstat(absoluteOutput); err == nil {
+		return errors.New("backup output already exists; choose a new path")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect backup output path: %w", err)
+	}
+
+	outputDirectory := filepath.Dir(absoluteOutput)
+	if err := os.MkdirAll(outputDirectory, 0o700); err != nil {
+		return fmt.Errorf("create backup output directory: %w", err)
+	}
+	temporaryFile, err := os.CreateTemp(outputDirectory, ".pico-personal-backup-*")
+	if err != nil {
+		return fmt.Errorf("create temporary backup file: %w", err)
+	}
+	temporaryPath := temporaryFile.Name()
+	defer os.Remove(temporaryPath)
+	if err := temporaryFile.Chmod(0o600); err != nil {
+		_ = temporaryFile.Close()
+		return fmt.Errorf("secure temporary backup file: %w", err)
+	}
+
+	db, err := storage.Open(ctx, *dbPath)
+	if err != nil {
+		_ = temporaryFile.Close()
+		return err
+	}
+	defer db.Close()
+	store, err := storage.NewAttachmentStore(db, *attachmentPath)
+	if err != nil {
+		_ = temporaryFile.Close()
+		return err
+	}
+	summary, backupErr := store.WriteSystemBackup(ctx, temporaryFile)
+	if backupErr != nil {
+		_ = temporaryFile.Close()
+		return backupErr
+	}
+	if err := temporaryFile.Sync(); err != nil {
+		_ = temporaryFile.Close()
+		return fmt.Errorf("sync backup file: %w", err)
+	}
+	if err := temporaryFile.Close(); err != nil {
+		return fmt.Errorf("close backup file: %w", err)
+	}
+
+	// A hard link publishes the completed file atomically and fails when the
+	// destination already exists, avoiding accidental replacement of backups.
+	if err := os.Link(temporaryPath, absoluteOutput); err != nil {
+		return fmt.Errorf("publish backup without overwriting an existing file: %w", err)
+	}
+	if err := os.Remove(temporaryPath); err != nil {
+		return fmt.Errorf("remove temporary backup link: %w", err)
+	}
+	fmt.Printf("Backup created: %s\nSchema version: %d\nAttachments: %d\nPayload bytes: %d\nMaster key: not included; keep a separate secure copy.\n",
+		absoluteOutput, summary.SchemaVersion, summary.Attachments, summary.Bytes)
+	return nil
+}
+
+func pathIsWithin(directory, candidate string) bool {
+	relative, err := filepath.Rel(directory, candidate)
+	if err != nil || relative == "." || filepath.IsAbs(relative) {
+		return err == nil
+	}
+	return relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))
 }
 
 func runHook(ctx context.Context, args []string) error {
@@ -743,6 +848,7 @@ Usage:
   pico-personal version
   pico-personal db migrate [--path PATH]
   pico-personal db status  [--path PATH]
+  pico-personal backup create --output PATH [--db PATH] [--attachments DIR]
   pico-personal security init-key [--path PATH] [--key-id ID]
   pico-personal hook [--db PATH] [--key-file PATH] [--key-id ID]
   pico-personal capture status [--db PATH]
