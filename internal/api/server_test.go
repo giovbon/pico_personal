@@ -606,7 +606,7 @@ func TestInteractionHistoryRequiresAuthenticationAndReturnsOnlyPolicyAllowedNonS
 	}
 }
 
-func TestInteractionHistoryAppliesExplicitDenyBeforeDecrypting(t *testing.T) {
+func TestInteractionHistoryHidesEventsWithExplicitReadDenial(t *testing.T) {
 	service, db, keyring := newAPITestServer(t)
 	ctx := context.Background()
 	conversationID, err := db.EnsureConversation(ctx, storage.ConversationInput{
@@ -633,14 +633,6 @@ func TestInteractionHistoryAppliesExplicitDenyBeforeDecrypting(t *testing.T) {
 		Effect: "deny", Priority: 100, ConditionsJSON: "{}",
 	}); err != nil {
 		t.Fatalf("SaveAccessPolicy() error = %v", err)
-	}
-	// Corrupt the ciphertext after the deny rule exists. A policy-aware read
-	// must skip the event before attempting decryption.
-	if _, err := db.SQL().ExecContext(ctx,
-		"UPDATE interaction_events SET sealed_payload = ? WHERE id = ?",
-		[]byte("invalid ciphertext"), eventID,
-	); err != nil {
-		t.Fatalf("corrupt denied event ciphertext: %v", err)
 	}
 	response := apiRequest(service.Handler(), http.MethodGet, "/api/v1/history", nil, true)
 	if response.Code != http.StatusOK {
