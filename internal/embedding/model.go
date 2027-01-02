@@ -1,0 +1,136 @@
+// Package embedding provides offline, immutable word-vector models.
+package embedding
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// ID includes the pooling/tokenization revision. Changes require re-indexing.
+const ID = "word2vec-mean-v1"
+
+type Model struct {
+	version    string
+	dimensions int
+	words      map[string][]float32
+	prefix     string
+}
+
+func (m *Model) Version() string { return m.version }
+func (m *Model) Dimensions() int { return m.dimensions }
+
+// Load reads a local word2vec binary file (little-endian float32).
+func Load(path string) (*Model, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return Read(f)
+}
+
+func Read(input io.Reader) (*Model, error) {
+	digest := sha256.New()
+	r := bufio.NewReader(io.TeeReader(input, digest))
+	header, err := r.ReadSlice('\n')
+	if err != nil {
+		return nil, errors.New("invalid word2vec header")
+	}
+	fields := strings.Fields(string(header))
+	if len(fields) != 2 {
+		return nil, errors.New("expected vocabulary size and dimensions")
+	}
+	count, err := strconv.Atoi(fields[0])
+	if err != nil || count < 1 || count > 1_000_000 {
+		return nil, errors.New("invalid word2vec vocabulary size")
+	}
+	dim, err := strconv.Atoi(fields[1])
+	if err != nil || dim < 1 || dim > 4096 || int64(count)*int64(dim) > 128<<20 {
+		return nil, errors.New("invalid or oversized word2vec model")
+	}
+	m := &Model{dimensions: dim, words: make(map[string][]float32)}
+	raw := make([]byte, 4*dim)
+	for i := 0; i < count; i++ {
+		token, err := r.ReadSlice(' ')
+		if err != nil || !utf8.Valid(token) {
+			return nil, fmt.Errorf("invalid token at row %d", i+1)
+		}
+		word := strings.TrimLeft(string(token[:len(token)-1]), "\r\n")
+		if word == "" || strings.ContainsAny(word, "\n\r\t") {
+			return nil, fmt.Errorf("empty or invalid token at row %d", i+1)
+		}
+		if _, err := io.ReadFull(r, raw); err != nil {
+			return nil, fmt.Errorf("read word vector %d: %w", i+1, err)
+		}
+		v := make([]float32, dim)
+		for j := range v {
+			v[j] = math.Float32frombits(binary.LittleEndian.Uint32(raw[j*4:]))
+		}
+		if !normalize(v) {
+			return nil, fmt.Errorf("invalid word vector at row %d", i+1)
+		}
+		if strings.HasPrefix(word, "▁") {
+			m.prefix = "▁"
+		}
+		m.words[word] = v
+	}
+	for {
+		b, err := r.ReadByte()
+		if err == io.EOF {
+			break
+		}
+		if err != nil || (b != '\n' && b != '\r') {
+			return nil, errors.New("unexpected data after word vectors")
+		}
+	}
+	m.version = hex.EncodeToString(digest.Sum(nil))
+	return m, nil
+}
+
+func normalize(v []float32) bool {
+	var squared float64
+	for _, x := range v {
+		squared += float64(x) * float64(x)
+	}
+	if squared == 0 || math.IsNaN(squared) || math.IsInf(squared, 0) {
+		return false
+	}
+	length := math.Sqrt(squared)
+	for i, x := range v {
+		v[i] = float32(float64(x) / length)
+	}
+	return true
+}
+
+// Embed averages known word directions and returns a unit vector. For
+// SentencePiece vocabularies use only exact word-initial entries, never
+// continuation fragments. Unknown input falls back to lexical retrieval.
+func (m *Model) Embed(text string) []float32 {
+	sum := make([]float32, m.dimensions)
+	for word := range strings.FieldsFuncSeq(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }) {
+		// Common Portuguese function words otherwise dominate short notes.
+		word = strings.ToLower(word)
+		switch word {
+		case "a", "o", "as", "os", "um", "uma", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "por", "para", "com", "e", "meu", "minha":
+			continue
+		}
+		for i, x := range m.words[m.prefix+word] {
+			sum[i] += x
+		}
+	}
+	if !normalize(sum) {
+		return nil
+	}
+	return sum
+}

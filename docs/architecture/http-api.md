@@ -51,8 +51,9 @@ The browser shell at `/` and its static assets are served without a token so the
 | GET | `/api/v1/tasks/{id}` | Read a task |
 | PUT | `/api/v1/tasks/{id}` | Update a task |
 | POST | `/api/v1/tasks/{id}/archive` | Archive a task |
-| GET | `/api/v1/search?q=...` | Lexical FTS5 search across normal documents, tasks and attachment metadata |
+| GET | `/api/v1/search?q=...` | Lexical search of normal documents, tasks and attachment metadata plus current eligible memories with optional vector ranking |
 | GET | `/api/v1/history` | Paginated, policy-filtered interaction messages and event summaries; secret events and internal conversation references are excluded |
+| POST | `/api/v1/memories/pending` | Create an owner-submitted fact for review after a local write policy check |
 | GET | `/api/v1/memories/pending` | List policy-authorized normal and sensitive memory candidates for owner review; secret memories are excluded |
 | POST | `/api/v1/memories/{id}/confirm` | Confirm a pending memory after policy evaluation |
 | POST | `/api/v1/memories/{id}/discard` | Discard a pending memory after policy evaluation |
@@ -65,6 +66,10 @@ The browser shell at `/` and its static assets are served without a token so the
 The health response checks the migration table and capture-failure queue. It reports the current schema version, applied migration count and aggregate pending/retrying/failed/resolved capture counts, plus the oldest pending and most recent failure timestamps when present. A non-empty terminal-failure queue changes the overall service status to `degraded`; it does not disable ordinary API access. The response never includes database or attachment paths, event IDs, raw error messages, encrypted payloads or captured content.
 
 The interaction-history endpoint returns the captured message/event timeline in descending timestamp order. It first reads only event IDs and privacy classifications, evaluates `local_read` for each candidate, and loads/decrypts the content only after policy allows it. Secret events are excluded. The response deliberately omits stored event IDs (it returns a keyed opaque reference for UI reconciliation), conversation IDs, turn IDs, external chat/thread references, raw metadata, tool arguments and full tool results. Message text is sanitized and capped at 8,000 characters per event. Sensitive events remain encrypted at rest and are available only through the authenticated local owner policy. Pagination accepts `limit` (1–200) and `offset` (0–1,000,000), with a `has_more` flag rather than a total count that could reveal hidden rows.
+
+To create a candidate, send JSON with nonempty `content` (up to 16,384 bytes), optional `topic` (up to 512 bytes), and explicit `classification` of `normal` or `sensitive`. A 201 response includes the generated `id`. Confirmation is a separate decision.
+
+Search also returns `memories` (id, optional topic and content) and `semantic_enabled` (whether the local model loaded). Each memory must pass the owner's local read policy. See [memory search](memory-search.md) for indexing and ranking details.
 
 The pending-memory endpoints are owner-console review operations, not agent tools. The list first reads only each pending record's identifier and classification, checks `local_read` through the Policy Engine, and only then decrypts and returns an authorized `normal` or `sensitive` candidate. Secret memories are excluded from the list; confirm/discard re-read the classification from SQLite and evaluate `local_write` before changing state. Explicit deny policies still override the owner's default permission. A candidate that is no longer pending returns HTTP 409; successful decisions return 204 and retain the memory's provenance/state history.
 
@@ -79,7 +84,7 @@ Each read/write is evaluated by the Policy Engine and audited without copying re
 - Normal and sensitive documents/tasks can be created and managed by the authenticated local owner. Sensitive payloads are encrypted at rest and require the local keyring.
 - Sensitive attachment classification is inherited from a linked sensitive document; callers cannot downgrade it to normal.
 - Secret documents, tasks and attachments are excluded before collection reads and are not exposed by content routes. The API rejects creating secret-classified content.
-- FTS search intentionally searches normal data only. It is lexical, not semantic.
+- FTS search intentionally searches normal data only. Optional semantic scoring is restricted to eligible memories.
 - The API has no permanent-delete route and does not expose archive import/export yet. Those operations remain unavailable over HTTP until the endpoint can obtain and consume the corresponding scoped approval.
 - High-impact actions must not be added as ordinary CRUD routes. They need the policy/approval integration first.
 

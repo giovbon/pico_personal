@@ -32,10 +32,13 @@
 
 - [x] Implement pending/confirmed/discarded/superseded memory lifecycle with provenance and validity periods.
 - [x] Implement FTS5 search for current and as-of normal memories.
-- [ ] Integrate local embedding generation.
-- [ ] Benchmark FP16 versus FP32 and compare retrieval quality.
-- [ ] Implement hybrid ranking and extend temporal retrieval to policy-scoped context assembly.
+- [x] Integrate optional [local embedding generation](architecture/memory-search.md) for eligible memories.
+- [x] Benchmark FP16 versus FP32 on a synthetic Portuguese fixture and compare retrieval quality.
+- [ ] Validate precision and retrieval on a larger held-out corpus and target ARM64 hardware.
+- [x] Combine lexical and semantic memory rankings with temporal filters and expose results in authenticated search.
+- [ ] Extend temporal retrieval to policy-scoped agent context assembly.
 - [ ] Implement bounded context assembly and per-turn reuse.
+- [x] Allow authenticated owners to submit normal or sensitive facts for review.
 - [x] Add pending-memory review API and owner-facing review UI with policy enforcement.
 
 ## Milestone 4 — Privacy and tools

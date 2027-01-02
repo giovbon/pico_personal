@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giovbon/pico_personal/internal/embedding"
 	"github.com/giovbon/pico_personal/internal/policy"
 	"github.com/giovbon/pico_personal/internal/security"
 	"github.com/giovbon/pico_personal/internal/storage"
@@ -29,6 +30,8 @@ const (
 )
 
 type Server struct {
+	model *embedding.Model
+	indexRequested chan struct{}
 	db *storage.DB
 	keyring *security.Keyring
 	attachments *storage.AttachmentStore
@@ -94,7 +97,15 @@ type attachmentResponse struct {
 	DownloadURL string `json:"download_url,omitempty"`
 }
 
+type memorySearchResult struct {
+	ID string `json:"id"`
+	Topic string `json:"topic,omitempty"`
+	Content string `json:"content"`
+}
+
 type searchResponse struct {
+	Memories []memorySearchResult `json:"memories"`
+	SemanticEnabled bool `json:"semantic_enabled"`
 	Documents []documentResponse `json:"documents"`
 	Tasks []taskResponse `json:"tasks"`
 	Attachments []attachmentResponse `json:"attachments"`
@@ -172,7 +183,7 @@ type healthResponse struct {
 	Capture captureHealthResponse `json:"capture"`
 }
 
-func NewServer(db *storage.DB, keyring *security.Keyring, attachmentDirectory, token string) (*Server, error) {
+func NewServer(db *storage.DB, keyring *security.Keyring, attachmentDirectory, token string, model *embedding.Model) (*Server, error) {
 	if db == nil {
 		return nil, errors.New("API requires an open database")
 	}
@@ -188,7 +199,8 @@ func NewServer(db *storage.DB, keyring *security.Keyring, attachmentDirectory, t
 		return nil, fmt.Errorf("initialize API policy engine: %w", err)
 	}
 	return &Server{
-		db: db, keyring: keyring, attachments: attachments,
+		db: db, keyring: keyring, attachments: attachments, model: model,
+		indexRequested: make(chan struct{}, 1),
 		policy: engine, token: []byte(strings.TrimSpace(token)),
 	}, nil
 }
@@ -207,6 +219,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/v1/tasks/{id}/archive", s.archiveTask)
 	apiMux.HandleFunc("GET /api/v1/search", s.search)
 	apiMux.HandleFunc("GET /api/v1/history", s.listInteractionHistory)
+	apiMux.HandleFunc("POST /api/v1/memories/pending", s.createPendingMemory)
 	apiMux.HandleFunc("GET /api/v1/memories/pending", s.listPendingMemories)
 	apiMux.HandleFunc("POST /api/v1/memories/{id}/confirm", s.confirmMemory)
 	apiMux.HandleFunc("POST /api/v1/memories/{id}/discard", s.discardMemory)
@@ -656,6 +669,45 @@ func (s *Server) archiveTask(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// IndexRequests coalesces confirmations while the worker is busy.
+func (s *Server) IndexRequests() <-chan struct{} { return s.indexRequested }
+
+func (s *Server) createPendingMemory(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Topic string `json:"topic"`
+		Content string `json:"content"`
+		Classification string `json:"classification"`
+	}
+	if err := decodeJSON(w, r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid memory candidate")
+		return
+	}
+	input.Content = strings.TrimSpace(input.Content)
+	input.Topic = strings.TrimSpace(input.Topic)
+	if input.Content == "" || len(input.Content) > 16384 || len(input.Topic) > 512 ||
+		!validClassification(input.Classification, false) {
+		writeError(w, http.StatusBadRequest, "provide a short memory and an explicit normal or sensitive classification")
+		return
+	}
+	id, err := newID("mem_")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create memory")
+		return
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "memory", id, input.Classification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	_, err = s.db.CreatePendingMemory(r.Context(), storage.MemoryInput{
+		ID: id, Type: "fact", Topic: input.Topic, Content: input.Content, Classification: input.Classification,
+	}, s.keyring)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+}
+
 func (s *Server) listPendingMemories(w http.ResponseWriter, r *http.Request) {
 	limit := 50
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -730,6 +782,12 @@ func (s *Server) reviewMemoryDecision(w http.ResponseWriter, r *http.Request, co
 	if err != nil {
 		writeStorageError(w, err)
 		return
+	}
+	if confirm && classification == "normal" && s.model != nil {
+		select {
+		case s.indexRequested <- struct{}{}:
+		default:
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -836,10 +894,29 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		writeStorageError(w, err)
 		return
 	}
+	memories, err := s.db.SearchHybridMemoriesAt(r.Context(), query, time.Now().UTC(), limit, s.model)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
 	response := searchResponse{
+		Memories: make([]memorySearchResult, 0, len(memories)),
+		SemanticEnabled: s.model != nil,
 		Documents: make([]documentResponse, 0, len(documents)),
 		Tasks: make([]taskResponse, 0, len(tasks)),
 		Attachments: make([]attachmentResponse, 0, len(attachments)),
+	}
+	for _, record := range memories {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "memory", record.ID, record.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
+		}
+		response.Memories = append(response.Memories, memorySearchResult{
+			ID: record.ID, Topic: record.Topic, Content: record.Content,
+		})
 	}
 	for _, record := range documents {
 		if err := s.authorize(r.Context(), policy.ActionLocalRead, "document", record.ID, record.Classification); err != nil {

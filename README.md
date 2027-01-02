@@ -29,7 +29,7 @@ The storage layer now also provides:
 - omission of encrypted personal content from plaintext FTS indexes;
 - versioned ZIP import/export for Markdown documents and attachments, with checksum validation and explicit sensitive-data opt-in (sensitive content is plaintext inside that ZIP and must be stored securely; secret records are always excluded).
 
-The embedded Preact console is available for overview, documents, tasks, lexical search, audit and system health. Memory/history views, configuration management, full document editing, attachment management, semantic search, database administration and backup/restore remain unfinished.
+The embedded Preact console includes system health, interaction history, memory submission and review, Markdown editing, tasks, audit and search. [Optional local embeddings](docs/architecture/memory-search.md) add semantic matches for confirmed memories. The CLI supports backup, verification and restore. Automatic agent context assembly, configuration management, attachment management and database administration in the console remain unfinished.
 
 ## Architecture at a glance
 
@@ -38,7 +38,7 @@ The embedded Preact console is available for overview, documents, tasks, lexical
 - **SQLite:** conversations, interaction events, tool runs, memories, documents, tasks, access policies and audit records.
 - **Attachments:** binary files stored in an application-managed directory; SQLite holds opaque storage keys and integrity metadata.
 - **Local search:** SQLite FTS5 plus locally generated embeddings. FP16 is a candidate storage format and must be validated against FP32 retrieval quality before becoming the default.
-- **Web application:** planned Go HTTP API with a Preact + TypeScript frontend, reusing appropriate PicoClaw WebUI backend/runtime capabilities while avoiding a mandatory React frontend.
+- **Web application:** Go HTTP API with a Preact + TypeScript frontend, reusing appropriate PicoClaw WebUI backend/runtime capabilities while avoiding a mandatory React frontend.
 - **Integrations:** existing MCP servers and tools remain external services. PicoPersonal adds controlled access and event capture rather than reimplementing them.
 
 ## Data categories
@@ -71,11 +71,12 @@ The default database location is under the user's local application data directo
 
 The `hook` command runs the PicoClaw stdio process-hook adapter. It applies database migrations on startup and loads the local master key. Configure it in PicoClaw's existing hook settings as documented in [PicoClaw integration](docs/architecture/integrations.md).
 
-Document/task/attachment services are exposed through an authenticated local HTTP API. It listens on 127.0.0.1:8787 by default and creates a separate 256-bit bearer token in an owner-only file. See the [HTTP API guide](docs/architecture/http-api.md). The Preact web interface is still pending.
+Document/task/attachment services are exposed through an authenticated local HTTP API. It listens on 127.0.0.1:8787 by default and creates a separate 256-bit bearer token in an owner-only file. See the [HTTP API guide](docs/architecture/http-api.md). Build the [Preact console](docs/architecture/web-console.md) before starting the API.
 
 ## Documentation
 
 - [Architecture overview](docs/architecture/overview.md)
+- [Local memory search and Portuguese model setup](docs/architecture/memory-search.md)
 - [Storage model](docs/architecture/storage-model.md)
 - [Privacy and policy model](docs/architecture/privacy-and-policy.md)
 - [PicoClaw and tool integration](docs/architecture/integrations.md)

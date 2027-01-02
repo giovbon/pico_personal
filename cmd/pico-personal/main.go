@@ -21,6 +21,7 @@ import (
 	"github.com/giovbon/pico_personal/internal/config"
 	"github.com/giovbon/pico_personal/internal/approval"
 	"github.com/giovbon/pico_personal/internal/capture"
+	"github.com/giovbon/pico_personal/internal/embedding"
 	"github.com/giovbon/pico_personal/internal/policy"
 	"github.com/giovbon/pico_personal/internal/security"
 	"github.com/giovbon/pico_personal/internal/storage"
@@ -767,6 +768,7 @@ func runAPI(ctx context.Context, args []string) error {
 		return errors.New("expected api command: serve")
 	}
 	flags := flag.NewFlagSet("api serve", flag.ContinueOnError)
+	modelPath := flags.String("embedding-model", currentConfig().EmbeddingModelPath, "local word2vec binary file for memory search")
 	listenAddress := flags.String("listen", defaultAPIListenAddress(), "HTTP listen address (loopback by default)")
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
@@ -804,7 +806,14 @@ func runAPI(ctx context.Context, args []string) error {
 		return fmt.Errorf("validate PICO_PERSONAL_API_TOKEN: %w", err)
 	}
 
-	service, err := api.NewServer(db, keyring, defaultAttachmentPath(), token)
+	var model *embedding.Model
+	if *modelPath != "" {
+		model, err = embedding.Load(*modelPath)
+		if err != nil {
+			slog.Warn("embedding model unavailable, using lexical memory search", "error", err)
+		}
+	}
+	service, err := api.NewServer(db, keyring, defaultAttachmentPath(), token, model)
 	if err != nil {
 		return fmt.Errorf("initialize authenticated API: %w", err)
 	}
@@ -827,6 +836,19 @@ func runAPI(ctx context.Context, args []string) error {
 		logger.Info(fmt.Sprintf("listening on %s (loopback only)", *listenAddress))
 	}
 
+	if model != nil {
+		workerCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			indexMemories(workerCtx, db, model, service.IndexRequests(), logger)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+	}
+
 	listenErrors := make(chan error, 1)
 	go func() {
 		listenErrors <- httpServer.ListenAndServe()
@@ -845,6 +867,20 @@ func runAPI(ctx context.Context, args []string) error {
 			return nil
 		}
 		return fmt.Errorf("serve authenticated API: %w", err)
+	}
+}
+
+func indexMemories(ctx context.Context, db *storage.DB, model *embedding.Model, requests <-chan struct{}, logger *slog.Logger) {
+	for {
+		if _, err := db.IndexMemories(ctx, model); err != nil && ctx.Err() == nil {
+			logger.Warn("memory indexing failed, retrying in one minute")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-requests:
+		case <-time.After(time.Minute):
+		}
 	}
 }
 

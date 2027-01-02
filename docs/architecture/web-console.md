@@ -15,11 +15,11 @@ The browser keeps the bearer token in Preact component state only. It is not wri
 The first console increment includes:
 - overview counts and recent activity;
 - system health, including SQLite schema version and aggregate capture retry state;
-- owner-facing pending-memory review for normal and sensitive candidates, with policy-protected confirm/discard actions;
+- owner submission and pending-memory review for normal and sensitive candidates, with policy-protected confirm/discard actions;
 - chronological interaction history with paginated messages and event summaries, excluding secret events and internal platform/conversation identifiers;
 - document listing, Markdown creation and explicit-save editing of existing documents (title, folder and full Markdown body);
 - task listing, creation and completion;
-- lexical search across documents, tasks and attachment metadata;
+- lexical search across documents, tasks and attachment metadata, plus [optional hybrid memory search](memory-search.md);
 - filtered audit history with the API's redacted response fields.
 
 The UI does not expose credential values, permanent deletion, sensitive exports or other high-impact operations. Those remain in the local CLI/policy-controlled paths.

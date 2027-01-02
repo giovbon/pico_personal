@@ -38,7 +38,7 @@ func newAPITestServer(t *testing.T) (*Server, *storage.DB, *security.Keyring) {
 		_ = db.Close()
 		t.Fatalf("NewKeyring() error = %v", err)
 	}
-	service, err := NewServer(db, keyring, filepath.Join(t.TempDir(), "attachments"), testAPIToken)
+	service, err := NewServer(db, keyring, filepath.Join(t.TempDir(), "attachments"), testAPIToken, nil)
 	if err != nil {
 		_ = db.Close()
 		t.Fatalf("NewServer() error = %v", err)

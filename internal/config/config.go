@@ -17,6 +17,7 @@ type Logging struct {
 }
 
 type Config struct {
+	EmbeddingModelPath       string
 	DatabasePath            string
 	MasterKeyPath           string
 	MasterKeyID             string
@@ -36,6 +37,7 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg := Config{
+		EmbeddingModelPath:       os.Getenv("PICO_PERSONAL_EMBEDDING_MODEL"),
 		DatabasePath:             envOr("PICO_PERSONAL_DB", DefaultDatabasePath()),
 		MasterKeyPath:            envOr("PICO_PERSONAL_KEY_FILE", DefaultMasterKeyPath()),
 		MasterKeyID:              envOr("PICO_PERSONAL_KEY_ID", "local-v1"),

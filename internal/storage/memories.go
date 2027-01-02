@@ -434,28 +434,27 @@ func (db *DB) SearchMemoriesAt(ctx context.Context, query string, asOf time.Time
 	}
 	limit = boundedLimit(limit, 10)
 	ftsQuery := `"` + strings.ReplaceAll(query, `"`, `""`) + `"`
-	asOfText := asOf.UTC().Format(time.RFC3339Nano)
-
 	rows, err := db.sql.QueryContext(ctx, `
-		SELECT m.id, m.memory_type, m.topic, m.content, m.classification,
-			m.agent_access, m.state, m.confidence, m.valid_from, m.valid_until,
-			m.superseded_by, m.source_event_id, m.created_at, m.updated_at
+		SELECT `+memoryColumns+`
 		FROM memories_fts
 		JOIN memories AS m ON m.rowid = memories_fts.rowid
-		WHERE memories_fts MATCH ?
-			AND m.classification = 'normal'
-			AND m.agent_access = 'allow'
-			AND (m.state = 'confirmed' OR (m.state = 'superseded' AND m.valid_until > ?))
-			AND (m.valid_from IS NULL OR m.valid_from <= ?)
-			AND (m.valid_until IS NULL OR m.valid_until > ?)
-		ORDER BY bm25(memories_fts), m.updated_at DESC
-		LIMIT ?
-	`, ftsQuery, asOfText, asOfText, asOfText, limit)
+		WHERE memories_fts MATCH ? AND `+validMemory+`
+		ORDER BY bm25(memories_fts), m.updated_at DESC, m.id
+		LIMIT @maxRows
+	`, ftsQuery, memoryInstant(asOf), sql.Named("maxRows", limit))
 	if err != nil {
 		return nil, fmt.Errorf("search memories: %w", err)
 	}
 	defer rows.Close()
 
+	return readMemoryResults(rows)
+}
+
+const memoryColumns = `m.id, m.memory_type, m.topic, m.content, m.classification,
+	m.agent_access, m.state, m.confidence, m.valid_from, m.valid_until,
+	m.superseded_by, m.source_event_id, m.created_at, m.updated_at`
+
+func readMemoryResults(rows *sql.Rows) ([]MemoryRecord, error) {
 	var records []MemoryRecord
 	for rows.Next() {
 		record, err := scanNormalMemoryRow(rows)

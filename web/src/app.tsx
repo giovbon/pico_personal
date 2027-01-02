@@ -103,6 +103,8 @@ type AuditPage = {
 };
 
 type SearchResult = {
+  memories: Array<{ id: string; topic?: string; content: string }>;
+  semantic_enabled: boolean;
   documents: DocumentRecord[];
   tasks: TaskRecord[];
   attachments: AttachmentRecord[];
@@ -556,7 +558,7 @@ function sectionSubtitle(section: Section): string {
     memories: "Revise candidatos antes de incorporá-los à memória confirmada.",
     tasks: "Acompanhe o trabalho pendente e registre novas tarefas.",
     history: "Consulte mensagens e eventos registrados nas interações.",
-    search: "Encontre informações em documentos, tarefas e anexos.",
+    search: "Encontre memórias, documentos, tarefas e anexos.",
     audit: "Acompanhe decisões de política e operações administrativas.",
   };
   return subtitles[section];
@@ -1000,14 +1002,14 @@ function SearchPage({
   onSearch: (query: string) => Promise<void>;
 }): JSX.Element {
   const total = results
-    ? results.documents.length + results.tasks.length + results.attachments.length
+    ? results.memories.length + results.documents.length + results.tasks.length + results.attachments.length
     : 0;
   return (
     <div class="page-stack">
       <section class="search-hero">
-        <div class="eyebrow">BUSCA LOCAL · FTS5</div>
+        <div class="eyebrow">BUSCA LOCAL</div>
         <h2>O que você está procurando?</h2>
-        <p>Pesquise em documentos, tarefas e nomes de anexos sem enviar seu conteúdo para um serviço externo.</p>
+        <p>Pesquise em memórias confirmadas, documentos, tarefas e nomes de anexos. A busca é feita no seu servidor local.</p>
         <form class="search-form" onSubmit={(event) => { event.preventDefault(); void onSearch(query); }}>
           <span aria-hidden="true">⌕</span>
           <input value={query} onInput={(event) => setQuery(event.currentTarget.value)} placeholder="Digite palavras-chave..." autoComplete="off" />
@@ -1017,11 +1019,14 @@ function SearchPage({
       {results && (
         <section class="panel">
           <div class="panel-heading">
-            <div><span class="eyebrow">RESULTADOS</span><h2>{total} correspondências</h2></div>
-            <span class="status status-neutral">Pesquisa lexical</span>
+            <div><span class="eyebrow">RESULTADOS</span><h2>{total} {total === 1 ? "correspondência" : "correspondências"}</h2></div>
+            <span class="status status-neutral">{results.semantic_enabled ? "Busca híbrida em memórias" : "Busca por palavras"}</span>
           </div>
           {total === 0 ? <EmptyState title="Nenhum resultado encontrado" detail="Tente outros termos ou uma expressão mais simples." /> : (
             <div class="search-results">
+              {results.memories.map((item) => (
+                <ResultRow key={`memory-${item.id}`} glyph="◈" title={item.content} subtitle={item.topic ? `Memória · ${item.topic}` : "Memória confirmada"} />
+              ))}
               {results.documents.map((item) => (
                 <ResultRow key={item.id} glyph="MD" title={item.title} subtitle={`Documento · ${item.folder || "Sem pasta"}`} />
               ))}
@@ -1060,6 +1065,10 @@ function MemoryReviewPage({
   onNotice: (value: string) => void;
 }): JSX.Element {
   const [records, setRecords] = useState<MemoryReviewRecord[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [content, setContent] = useState("");
+  const [topic, setTopic] = useState("");
+  const [classification, setClassification] = useState("normal");
   const [busy, setBusy] = useState(true);
   const [workingId, setWorkingId] = useState("");
 
@@ -1078,6 +1087,28 @@ function MemoryReviewPage({
   };
 
   useEffect(() => { void load(); }, [token]);
+
+  const addCandidate = async () => {
+    setWorkingId("create");
+    onError("");
+    try {
+      await api(token, "/api/v1/memories/pending", {
+        method: "POST",
+        body: JSON.stringify({ topic, content, classification }),
+      });
+      setContent("");
+      setTopic("");
+      setClassification("normal");
+      setCreating(false);
+      await load();
+      onNotice("Memória enviada para revisão.");
+    } catch (cause) {
+      if ((cause as APIError).status === 401) onUnauthorized();
+      else onError(cause instanceof Error ? cause.message : "Não foi possível criar a memória.");
+    } finally {
+      setWorkingId("");
+    }
+  };
 
   const decide = async (record: MemoryReviewRecord, decision: "confirm" | "discard") => {
     setWorkingId(record.id);
@@ -1111,10 +1142,37 @@ function MemoryReviewPage({
             <span class="eyebrow">REVISÃO DO CONHECIMENTO</span>
             <h2>Candidatos pendentes</h2>
           </div>
-          <button class="button button-quiet" type="button" onClick={() => void load()} disabled={busy || !!workingId}>
-            Atualizar
-          </button>
+          <div class="form-actions">
+            <button class="button button-quiet" type="button" onClick={() => void load()} disabled={busy || !!workingId}>
+              Atualizar
+            </button>
+            <button class="button button-primary" type="button" onClick={() => setCreating(!creating)} disabled={!!workingId} aria-expanded={creating}>
+              {creating ? "Fechar" : "Nova memória"}
+            </button>
+          </div>
         </div>
+        {creating && (
+          <form class="create-form" onSubmit={(event) => { event.preventDefault(); void addCandidate(); }}>
+            <div class="form-grid">
+              <label>Assunto (opcional)
+                <input value={topic} maxLength={128} disabled={!!workingId} onInput={(event) => setTopic(event.currentTarget.value)} />
+              </label>
+              <label>Classificação
+                <select value={classification} disabled={!!workingId} onChange={(event) => setClassification(event.currentTarget.value)}>
+                  <option value="normal">Normal</option>
+                  <option value="sensitive">Sensível</option>
+                </select>
+              </label>
+            </div>
+            <label>Conteúdo
+              <textarea rows={3} value={content} maxLength={4096} required disabled={!!workingId} onInput={(event) => setContent(event.currentTarget.value)} />
+            </label>
+            <small>{classification === "normal" ? "Após a confirmação, esta memória ficará disponível na busca e para o agente." : "A memória será criptografada e ficará fora da busca."} Não inclua senhas ou chaves de acesso.</small>
+            <div class="form-actions">
+              <button class="button button-primary" type="submit" disabled={busy || !!workingId || !content.trim()}>Enviar para revisão</button>
+            </div>
+          </form>
+        )}
         <p class="memory-review-intro">
           Confirme apenas informações que devem permanecer disponíveis como conhecimento. Descartar preserva o registro de proveniência, mas impede que ele seja usado como memória confirmada.
         </p>

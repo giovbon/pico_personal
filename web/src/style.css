@@ -356,3 +356,9 @@ textarea { resize: vertical; line-height: 1.6; }
   .history-event-heading { flex-direction: column; gap: 6px; }
   .history-event-meta { justify-content: flex-start; }
 }
+
+.search-results .document-main strong { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.create-form small { color: #aab6c5; font-size: 11px; line-height: 1.5; }
+@media (max-width: 600px) {
+  .panel-heading:has(.form-actions), .panel-heading:has(.status) { flex-wrap: wrap; }
+}
