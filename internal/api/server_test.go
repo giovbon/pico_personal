@@ -164,6 +164,10 @@ func TestPendingMemoryReviewUsesPolicyAndPreservesLifecycle(t *testing.T) {
 	if strings.Contains(listed.Body.String(), "review-secret") || strings.Contains(listed.Body.String(), "Secret memory content.") {
 		t.Fatalf("secret memory was exposed by review API: %s", listed.Body.String())
 	}
+	invalidLimit := apiRequest(service.Handler(), http.MethodGet, "/api/v1/memories/pending?limit=201", nil, true)
+	if invalidLimit.Code != http.StatusBadRequest {
+		t.Fatalf("invalid pending memory limit status = %d, want 400", invalidLimit.Code)
+	}
 
 	confirmed := apiRequest(service.Handler(), http.MethodPost, "/api/v1/memories/review-normal/confirm", nil, true)
 	if confirmed.Code != http.StatusNoContent {
