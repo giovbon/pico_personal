@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -780,8 +781,12 @@ func (s *Server) listInteractionHistory(w http.ResponseWriter, r *http.Request) 
 		if len(contentRunes) > 8_000 {
 			safeContent = string(contentRunes[:8_000]) + "\n[Conteúdo truncado]"
 		}
+		referenceMAC := hmac.New(sha256.New, s.token)
+		_, _ = referenceMAC.Write([]byte("interaction-history-reference\x00"))
+		_, _ = referenceMAC.Write([]byte(record.ID))
 		result = append(result, historyEventResponse{
-			ID: record.ID,
+			// The UI receives a keyed reference, never the stored/upstream event ID.
+			ID: hex.EncodeToString(referenceMAC.Sum(nil)),
 			EventType: record.EventType,
 			Actor: record.Actor,
 			Content: safeContent,
