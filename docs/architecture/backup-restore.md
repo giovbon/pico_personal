@@ -10,7 +10,7 @@ The first backup command creates one ZIP containing:
 
 The database is copied as a whole. This preserves interaction history, memories, documents, tasks, policies, audit records, approval state and encrypted credential values, not only the Markdown content that appears in a document export.
 
-Attachment files are copied in their stored representation. Sensitive and secret attachment blobs therefore remain encrypted exactly as stored. Sensitive/secret database payloads remain encrypted in the SQLite snapshot. Normal-classified data is not additionally encrypted by the backup format; treat the ZIP as private personal data.
+Attachment files are copied in their stored representation. Sensitive and secret attachment blobs therefore remain encrypted exactly as stored. Sensitive/secret database payloads remain encrypted in the SQLite snapshot. Normal-classified data is not additionally encrypted by the backup format; treat the ZIP as private personal data. The manifest hashes the exact stored bytes. Backup creation also compares normal attachment blobs with their SQLite size/SHA-256 metadata. For encrypted attachments, SQLite's size and SHA-256 refer to the plaintext, so the backup preserves and hashes the ciphertext without decrypting it; use the matching master key and read the restored attachment to verify successful decryption.
 
 The archive deliberately does **not** contain the local master key, API bearer token, runtime configuration, Telegram bot configuration, PicoClaw configuration, logs or external MCP server data. Back up the master-key file separately and securely. Without the matching key, encrypted records and credential values in a restored database cannot be decrypted. Keep a secure copy of the key outside the backup archive.
 
