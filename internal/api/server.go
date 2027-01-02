@@ -31,7 +31,7 @@ const (
 
 type Server struct {
 	backups backupOperations
-	models []*embedding.Model
+	model embedding.Encoder
 	indexRequested chan struct{}
 	db *storage.DB
 	keyring *security.Keyring
@@ -184,7 +184,7 @@ type healthResponse struct {
 	Capture captureHealthResponse `json:"capture"`
 }
 
-func NewServer(db *storage.DB, keyring *security.Keyring, attachmentDirectory, token string, models []*embedding.Model) (*Server, error) {
+func NewServer(db *storage.DB, keyring *security.Keyring, attachmentDirectory, token string, model embedding.Encoder) (*Server, error) {
 	if db == nil {
 		return nil, errors.New("API requires an open database")
 	}
@@ -200,7 +200,7 @@ func NewServer(db *storage.DB, keyring *security.Keyring, attachmentDirectory, t
 		return nil, fmt.Errorf("initialize API policy engine: %w", err)
 	}
 	return &Server{
-		db: db, keyring: keyring, attachments: attachments, models: embedding.Active(models...),
+		db: db, keyring: keyring, attachments: attachments, model: model,
 		indexRequested: make(chan struct{}, 1),
 		policy: engine, token: []byte(strings.TrimSpace(token)),
 	}, nil
@@ -790,7 +790,7 @@ func (s *Server) reviewMemoryDecision(w http.ResponseWriter, r *http.Request, co
 		writeStorageError(w, err)
 		return
 	}
-	if confirm && classification == "normal" && len(s.models) > 0 {
+	if confirm && classification == "normal" && s.model != nil {
 		select {
 		case s.indexRequested <- struct{}{}:
 		default:
@@ -882,9 +882,9 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		writeStorageError(w, err)
 		return
 	}
-	models := s.models
+	model := s.model
 	if !settings.HybridSearch {
-		models = nil
+		model = nil
 	}
 	limit := settings.SearchLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -910,14 +910,14 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		writeStorageError(w, err)
 		return
 	}
-	memories, err := s.db.SearchHybridMemoriesAt(r.Context(), query, time.Now().UTC(), limit, models...)
+	memories, err := s.db.SearchHybridMemoriesAt(r.Context(), query, time.Now().UTC(), limit, model)
 	if err != nil {
 		writeStorageError(w, err)
 		return
 	}
 	response := searchResponse{
 		Memories: make([]memorySearchResult, 0, len(memories)),
-		SemanticEnabled: len(models) > 0,
+		SemanticEnabled: model != nil,
 		Documents: make([]documentResponse, 0, len(documents)),
 		Tasks: make([]taskResponse, 0, len(tasks)),
 		Attachments: make([]attachmentResponse, 0, len(attachments)),

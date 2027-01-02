@@ -9,18 +9,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/giovbon/pico_personal/internal/embedding"
 	"github.com/giovbon/pico_personal/internal/storage"
+	"github.com/giovbon/pico_personal/internal/testdata"
 )
 
 func TestMemorySearchHonorsLocalPolicy(t *testing.T) {
 	service, db, _ := newAPITestServer(t)
 	ctx := context.Background()
-	model, err := embedding.Read(strings.NewReader("2 1\ncarro \x00\x00\x80\x3fauto \x00\x00\x80\x3f"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	service.models = []*embedding.Model{model}
+	model := testdata.Encoder("1")
+	service.model = model
 	for _, id := range []string{"visible", "blocked"} {
 		if _, err := db.CreatePendingMemory(ctx, storage.MemoryInput{ID: id, Type: "fact", Content: "carro " + id}, nil); err != nil {
 			t.Fatal(err)

@@ -15,7 +15,7 @@ PicoPersonal reads runtime configuration from environment variables. Command-lin
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PICO_PERSONAL_EMBEDDING_MODEL` | Discover [Pititinga-1 and BPEmb](memory-search.md) in the data directory | One or both model paths, separated by a colon on Linux. An explicitly empty value disables embeddings |
+| `PICO_PERSONAL_EMBEDDING_MODEL` | Discover [Pititinga-1](memory-search.md) in the data directory | Local model directory. An explicitly empty value disables embeddings |
 | `PICO_PERSONAL_API_LISTEN` | `127.0.0.1:8787` | API bind address |
 | `PICO_PERSONAL_API_TOKEN` | generated token file | Optional pre-generated 256-bit base64url bearer token |
 | `PICO_PERSONAL_API_TOKEN_FILE` | `$XDG_CONFIG_HOME/pico-personal/api.token` or `~/.config/pico-personal/api.token` | Owner-only token file |

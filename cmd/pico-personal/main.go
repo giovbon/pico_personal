@@ -299,7 +299,7 @@ func runHook(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("hook", flag.ContinueOnError)
 	settings := currentConfig()
 	budget := flags.Int("context-tokens", settings.ContextTokens, "memory context token budget (0 disables enrichment)")
-	modelPath := flags.String("embedding-model", settings.EmbeddingModelPath, "local embedding paths separated by the OS path list separator")
+	modelPath := flags.String("embedding-model", settings.EmbeddingModelPath, "local Pititinga-1 directory for memory context")
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
 	keyID := flags.String("key-id", defaultMasterKeyID(), "master key identifier")
@@ -325,7 +325,7 @@ func runHook(ctx context.Context, args []string) error {
 		return err
 	}
 	if *budget != 0 {
-		if err := recorder.EnableMemoryContext(settings.TelegramOwnerID, *budget, loadEmbeddingModels(*modelPath)); err != nil {
+		if err := recorder.EnableMemoryContext(settings.TelegramOwnerID, *budget, loadEmbeddingModel(*modelPath)); err != nil {
 			return err
 		}
 	}
@@ -776,7 +776,7 @@ func runAPI(ctx context.Context, args []string) error {
 		return errors.New("expected api command: serve")
 	}
 	flags := flag.NewFlagSet("api serve", flag.ContinueOnError)
-	modelPath := flags.String("embedding-model", currentConfig().EmbeddingModelPath, "local embedding paths separated by the OS path list separator")
+	modelPath := flags.String("embedding-model", currentConfig().EmbeddingModelPath, "local Pititinga-1 directory for memory search")
 	listenAddress := flags.String("listen", defaultAPIListenAddress(), "HTTP listen address (loopback by default)")
 	dbPath := flags.String("db", defaultDatabasePath(), "SQLite database path")
 	keyPath := flags.String("key-file", defaultMasterKeyPath(), "master key file path")
@@ -814,8 +814,8 @@ func runAPI(ctx context.Context, args []string) error {
 		return fmt.Errorf("validate PICO_PERSONAL_API_TOKEN: %w", err)
 	}
 
-	models := loadEmbeddingModels(*modelPath)
-	service, err := api.NewServer(db, keyring, defaultAttachmentPath(), token, models)
+	model := loadEmbeddingModel(*modelPath)
+	service, err := api.NewServer(db, keyring, defaultAttachmentPath(), token, model)
 	if err != nil {
 		return fmt.Errorf("initialize authenticated API: %w", err)
 	}
@@ -838,12 +838,12 @@ func runAPI(ctx context.Context, args []string) error {
 		logger.Info(fmt.Sprintf("listening on %s (loopback only)", *listenAddress))
 	}
 
-	if len(models) > 0 {
+	if model != nil {
 		workerCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			indexMemories(workerCtx, db, models, service.IndexRequests(), logger)
+			indexMemories(workerCtx, db, model, service.IndexRequests(), logger)
 		}()
 		defer func() {
 			cancel()
@@ -872,31 +872,22 @@ func runAPI(ctx context.Context, args []string) error {
 	}
 }
 
-func loadEmbeddingModels(paths string) []*embedding.Model {
-	var models []*embedding.Model
-	for _, path := range filepath.SplitList(paths) {
-		if path == "" {
-			continue
-		}
-		model, err := embedding.Load(path)
-		if err != nil {
-			slog.Warn("skipping unavailable embedding model", "error", err)
-			continue
-		}
-		models = embedding.Active(append(models, model)...)
-		if len(models) == 2 {
-			break
-		}
+func loadEmbeddingModel(path string) embedding.Encoder {
+	if path == "" {
+		return nil
 	}
-	return models
+	model, err := embedding.Load(path)
+	if err != nil {
+		slog.Warn("embedding model unavailable, using lexical memory search", "error", err)
+		return nil
+	}
+	return model
 }
 
-func indexMemories(ctx context.Context, db *storage.DB, models []*embedding.Model, requests <-chan struct{}, logger *slog.Logger) {
+func indexMemories(ctx context.Context, db *storage.DB, model embedding.Encoder, requests <-chan struct{}, logger *slog.Logger) {
 	for {
-		for _, model := range models {
-			if _, err := db.IndexMemories(ctx, model); err != nil && ctx.Err() == nil {
-				logger.Warn("memory indexing failed, retrying in one minute", "model", model.Label())
-			}
+		if _, err := db.IndexMemories(ctx, model); err != nil && ctx.Err() == nil {
+			logger.Warn("memory indexing failed, retrying in one minute")
 		}
 		select {
 		case <-ctx.Done():
@@ -996,7 +987,7 @@ Environment:
   PICO_PERSONAL_KEY_FILE Master key file path (optional)
   XDG_CONFIG_HOME    Base directory for configuration
   PICO_PERSONAL_CONTEXT_TOKENS Memory context budget (0 disables enrichment)
-  PICO_PERSONAL_EMBEDDING_MODEL Local model paths (colon-separated on Linux, empty disables embeddings)
+  PICO_PERSONAL_EMBEDDING_MODEL Local Pititinga-1 directory (empty disables embeddings)
   PICO_PERSONAL_APPROVAL_WAIT Maximum hook wait (default 90s)
   PICO_PERSONAL_TELEGRAM_APPROVAL_BOT_TOKEN Dedicated Telegram approval bot token
   PICO_PERSONAL_TELEGRAM_OWNER_ID Numeric Telegram owner user ID

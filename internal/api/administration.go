@@ -47,14 +47,11 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := systemResponse{Settings: settings, Schema: status.CurrentVersion, Migrations: status.AppliedMigrations, DatabaseBytes: size}
-	response.Models = make([]modelInfo, 0, len(s.models))
-	for _, model := range s.models {
-		response.Models = append(response.Models, modelInfo{ID: model.ID(), Name: model.Label(), Dimensions: model.Dimensions()})
-	}
-	// Keep the primary model fields for older clients.
-	if len(s.models) > 0 {
-		response.ModelID = s.models[0].ID()
-		response.ModelDimensions = s.models[0].Dimensions()
+	response.Models = []modelInfo{}
+	if model := s.model; model != nil {
+		response.ModelID = model.ID()
+		response.ModelDimensions = model.Dimensions()
+		response.Models = append(response.Models, modelInfo{ID: model.ID(), Name: model.ID(), Dimensions: model.Dimensions()})
 	}
 	writeJSON(w, http.StatusOK, response)
 }

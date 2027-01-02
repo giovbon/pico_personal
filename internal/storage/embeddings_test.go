@@ -1,41 +1,20 @@
 package storage
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/giovbon/pico_personal/internal/embedding"
+	"github.com/giovbon/pico_personal/internal/testdata"
 )
-
-func searchModel(t *testing.T, x float32) *embedding.Model {
-	t.Helper()
-	var b bytes.Buffer
-	b.WriteString("3 2\n")
-	for _, row := range []struct {
-		word string
-		a, b float32
-	}{{"carro", x, 0}, {"automóvel", 1, 0}, {"livro", 0, 1}} {
-		b.WriteString(row.word + " ")
-		if err := binary.Write(&b, binary.LittleEndian, []float32{row.a, row.b}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	m, err := embedding.Read(&b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return m
-}
 
 func TestMemoryIndexEligibilityAndVersioning(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
-	m := searchModel(t, 1)
+	m := testdata.Encoder("1")
 	for _, id := range []string{"normal", "pending", "discarded", "sensitive", "secret", "deny", "approval", "unknown"} {
 		in := MemoryInput{ID: id, Type: "fact", Content: "carro"}
 		switch id {
@@ -70,7 +49,7 @@ func TestMemoryIndexEligibilityAndVersioning(t *testing.T) {
 	if err := db.sql.QueryRow("SELECT memory_id FROM memory_embeddings").Scan(&id); err != nil || id != "normal" {
 		t.Fatalf("indexed %q: %v", id, err)
 	}
-	check := func(query string, model *embedding.Model, want string) {
+	check := func(query string, model embedding.Encoder, want string) {
 		t.Helper()
 		got, err := db.SearchHybridMemoriesAt(ctx, query, time.Now(), 10, model)
 		if err != nil {
@@ -88,7 +67,7 @@ func TestMemoryIndexEligibilityAndVersioning(t *testing.T) {
 	check("carro", nil, "normal")
 	check("Debian", m, "unknown")
 	check("livro", m, "")
-	check("automóvel", searchModel(t, 2), "")
+	check("automóvel", testdata.Encoder("2"), "")
 	if _, err := db.sql.Exec("UPDATE memories SET agent_access='deny' WHERE id='normal'"); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +78,7 @@ func TestMemoryIndexEligibilityAndVersioning(t *testing.T) {
 func TestHybridTemporalBoundaryAndPagination(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
-	m := searchModel(t, 1)
+	m := testdata.Encoder("1")
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	cut := start.Add(500 * time.Millisecond)
 	for i := 0; i < 35; i++ {
@@ -135,7 +114,7 @@ func TestHybridTemporalBoundaryAndPagination(t *testing.T) {
 }
 
 func TestMemoryFusion(t *testing.T) {
-	got := fuse([]MemoryRecord{{ID: "z"}, {ID: "b"}}, []semanticRanking{{hits: []scoredMemory{{id: "c"}, {id: "b"}}, weight: 0.25}}, 3)
+	got := fuse([]MemoryRecord{{ID: "z"}, {ID: "b"}}, []scoredMemory{{id: "c"}, {id: "b"}}, 3)
 	if !slices.Equal(got, []string{"b", "z", "c"}) {
 		t.Fatalf("ranked %v", got)
 	}

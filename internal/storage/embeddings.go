@@ -36,7 +36,7 @@ type embeddingSource struct {
 
 // IndexMemories runs outside the hook. Missing vectors form a durable backlog.
 // Close each page before encoding and recheck eligibility at write time.
-func (db *DB) IndexMemories(ctx context.Context, model *embedding.Model) (int, error) {
+func (db *DB) IndexMemories(ctx context.Context, model embedding.Encoder) (int, error) {
 	if model == nil {
 		return 0, errors.New("missing embedding model")
 	}
@@ -97,7 +97,7 @@ func (db *DB) IndexMemories(ctx context.Context, model *embedding.Model) (int, e
 
 // Keep encoding outside the write transaction. Reuse one insert and commit
 // at most 32 vectors per transaction so other requests can run between pages.
-func (db *DB) saveEmbeddingPage(ctx context.Context, model *embedding.Model, page []embeddingSource) (int, error) {
+func (db *DB) saveEmbeddingPage(ctx context.Context, model embedding.Encoder, page []embeddingSource) (int, error) {
 	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -157,7 +157,7 @@ func similarity(query []float32, raw []byte) float64 {
 	return dot
 }
 
-func (db *DB) nearestMemories(ctx context.Context, model *embedding.Model, query []float32, at time.Time, limit int, cutoff float64) ([]scoredMemory, error) {
+func (db *DB) nearestMemories(ctx context.Context, model embedding.Encoder, query []float32, at time.Time, limit int, cutoff float64) ([]scoredMemory, error) {
 	rows, err := db.sql.QueryContext(ctx, `
 		SELECT m.id, e.vector FROM memory_embeddings e
 		JOIN memories m ON m.id=e.memory_id
@@ -193,51 +193,7 @@ func (db *DB) nearestMemories(ctx context.Context, model *embedding.Model, query
 	return best, rows.Err()
 }
 
-type semanticRanking struct {
-	hits   []scoredMemory
-	weight float64
-}
-
-// pititingaWeight uses the original question, before the hook strips common
-// terms. A single keyword still favors BPEmb even with trailing punctuation.
-func pititingaWeight(query string) float64 {
-	words := searchWordPattern.FindAllString(query, 3)
-	if len(words) <= 1 {
-		return 0.25
-	}
-	if len(words) >= 3 || strings.Contains(query, "?") {
-		return 0.75
-	}
-	switch strings.ToLower(words[0]) {
-	case "quem", "qual", "quais", "onde", "quando", "quanto", "como", "porquê", "cadê":
-		return 0.75
-	}
-	return 0.5
-}
-
-// First combine the two semantic rankings with weighted reciprocal ranks.
-// With 3:1 weights, the preferred model's first result beats any runner-up
-// even if the other model ranks that runner-up first. Never mix cosines.
-func semanticOrder(rankings []semanticRanking) []scoredMemory {
-	if len(rankings) == 1 {
-		return rankings[0].hits
-	}
-	scores := make(map[string]float64)
-	for _, ranking := range rankings {
-		for i, hit := range ranking.hits {
-			scores[hit.id] += ranking.weight / float64(i+1)
-		}
-	}
-	ranked := make([]scoredMemory, 0, len(scores))
-	for id, score := range scores {
-		ranked = append(ranked, scoredMemory{id: id, score: score})
-	}
-	sort.Slice(ranked, func(i, j int) bool { return higher(ranked[i], ranked[j]) })
-	return ranked
-}
-
-// Keep one semantic vote alongside the lexical vote, even with two models.
-func fuse(lexical []MemoryRecord, rankings []semanticRanking, limit int) []string {
+func fuse(lexical []MemoryRecord, hits []scoredMemory, limit int) []string {
 	const rankOffset = 60
 	exact := make(map[string]bool, len(lexical))
 	scores := make(map[string]float64)
@@ -245,7 +201,7 @@ func fuse(lexical []MemoryRecord, rankings []semanticRanking, limit int) []strin
 		exact[m.ID] = true
 		scores[m.ID] += 1 / float64(rankOffset+1+i)
 	}
-	for i, m := range semanticOrder(rankings) {
+	for i, m := range hits {
 		scores[m.id] += 1 / float64(rankOffset+1+i)
 	}
 	ranked := make([]scoredMemory, 0, len(scores))
@@ -269,10 +225,9 @@ func fuse(lexical []MemoryRecord, rankings []semanticRanking, limit int) []strin
 
 // SearchHybridMemoriesAt combines lexical and local vector matches.
 // No model, unknown terms or an empty index preserve the lexical path.
-func (db *DB) SearchHybridMemoriesAt(ctx context.Context, query string, at time.Time, limit int, models ...*embedding.Model) ([]MemoryRecord, error) {
-	models = embedding.Active(models...)
+func (db *DB) SearchHybridMemoriesAt(ctx context.Context, query string, at time.Time, limit int, model embedding.Encoder) ([]MemoryRecord, error) {
 	limit = boundedLimit(limit, 10)
-	if len(models) == 0 {
+	if model == nil {
 		return db.SearchMemoriesAt(ctx, query, at, limit)
 	}
 	depth := min(100, limit*3)
@@ -280,12 +235,12 @@ func (db *DB) SearchHybridMemoriesAt(ctx context.Context, query string, at time.
 	if err != nil {
 		return nil, err
 	}
-	return db.combineMemories(ctx, memoryQuery{text: query, pititingaWeight: pititingaWeight(query)}, at, limit, depth, models, lexical)
+	return db.combineMemories(ctx, memoryQuery{text: query}, at, limit, depth, model, lexical)
 }
 
 // SearchContextMemoriesAt accepts natural questions. Match individual quoted
 // terms instead of requiring the entire question to appear verbatim.
-func (db *DB) SearchContextMemoriesAt(ctx context.Context, query string, at time.Time, models ...*embedding.Model) ([]MemoryRecord, error) {
+func (db *DB) SearchContextMemoriesAt(ctx context.Context, query string, at time.Time, model embedding.Encoder) ([]MemoryRecord, error) {
 	if at.IsZero() {
 		return nil, errors.New("memory search timestamp is required")
 	}
@@ -314,76 +269,54 @@ func (db *DB) SearchContextMemoriesAt(ctx context.Context, query string, at time
 	const limit = 16
 	fts := `"` + strings.Join(terms, `" OR "`) + `"`
 	lexical, err := db.searchMemoryFTS(ctx, fts, at, limit)
-	models = embedding.Active(models...)
-	if err != nil || len(models) == 0 {
+	if err != nil || model == nil {
 		return lexical, err
 	}
-	return db.combineMemories(ctx, memoryQuery{text: strings.Join(terms, " "), pititingaWeight: pititingaWeight(query), agent: true}, at, limit, limit, models, lexical)
+	return db.combineMemories(ctx, memoryQuery{text: strings.Join(terms, " "), agent: true}, at, limit, limit, model, lexical)
 }
 
 type memoryQuery struct {
-	text            string
-	pititingaWeight float64
-	agent           bool
+	text  string
+	agent bool
 }
 
-func (db *DB) combineMemories(ctx context.Context, query memoryQuery, at time.Time, limit, depth int, models []*embedding.Model, lexical []MemoryRecord) ([]MemoryRecord, error) {
+func (db *DB) combineMemories(ctx context.Context, query memoryQuery, at time.Time, limit, depth int, model embedding.Encoder, lexical []MemoryRecord) ([]MemoryRecord, error) {
 	// Allow enough of the hook's 750 ms deadline for policy and disclosure
 	// checks. Only complete rankings are safe to use after a slow scan.
 	budget := time.Second
 	if query.agent {
 		budget = 450 * time.Millisecond
 	}
-	return db.rankWithin(ctx, query, at, limit, depth, models, lexical, budget)
+	return db.rankWithin(ctx, query, at, limit, depth, model, lexical, budget)
 }
 
-func (db *DB) rankWithin(ctx context.Context, query memoryQuery, at time.Time, limit, depth int, models []*embedding.Model, lexical []MemoryRecord, budget time.Duration) ([]MemoryRecord, error) {
+func (db *DB) rankWithin(ctx context.Context, query memoryQuery, at time.Time, limit, depth int, model embedding.Encoder, lexical []MemoryRecord, budget time.Duration) ([]MemoryRecord, error) {
 	scan, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	// Active returned a fresh slice. Scan the preferred model first.
-	if len(models) == 2 && (models[0].ID() == embedding.PititingaID) != (query.pititingaWeight >= 0.5) {
-		models[0], models[1] = models[1], models[0]
-	}
-	var rankings []semanticRanking
-	for _, model := range models {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	var hits []scoredMemory
+	if scan.Err() == nil {
+		if v := model.Embed(query.text); v != nil {
+			cutoff := embedding.OwnerCutoff
+			if query.agent {
+				cutoff = 0.4
+			}
+			var err error
+			hits, err = db.nearestMemories(scan, model, v, at, depth, cutoff)
+			if scan.Err() != nil {
+				hits = nil
+			} else if err != nil {
+				return nil, err
+			}
 		}
-		if scan.Err() != nil {
-			break
-		}
-		v := model.Embed(query.text)
-		if v == nil {
-			continue
-		}
-		cutoff := model.OwnerCutoff()
-		if query.agent {
-			cutoff = 0.4
-		}
-		hits, err := db.nearestMemories(scan, model, v, at, depth, cutoff)
-		if scan.Err() != nil {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		if len(hits) == 0 {
-			continue
-		}
-		weight := query.pititingaWeight
-		if model.ID() != embedding.PititingaID {
-			weight = 1 - weight
-		}
-		rankings = append(rankings, semanticRanking{hits: hits, weight: weight})
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(rankings) == 0 {
+	if len(hits) == 0 {
 		return lexical[:min(limit, len(lexical))], nil
 	}
 	// Recheck eligibility after fusion. Fetch only the winning records.
-	return db.EligibleMemoriesAt(ctx, fuse(lexical, rankings, limit), at)
+	return db.EligibleMemoriesAt(ctx, fuse(lexical, hits, limit), at)
 }
 
 // EligibleMemoriesAt reloads a bounded ranking, including after a cache hit.

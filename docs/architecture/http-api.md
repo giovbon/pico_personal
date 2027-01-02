@@ -76,7 +76,7 @@ The interaction-history endpoint returns the captured message/event timeline in 
 
 To create a candidate, send JSON with nonempty `content` (up to 16,384 bytes), optional `topic` (up to 512 bytes), and explicit `classification` of `normal` or `sensitive`. A 201 response includes the generated `id`. Confirmation is a separate decision.
 
-Search also returns `memories` (id, optional topic and content) and `semantic_enabled` (true when hybrid ranking is enabled and at least one encoder is loaded). The saved per-category limit defaults to 20 and can be overridden with `limit` (1–100). Each memory must pass the owner's local read policy. See [memory search](memory-search.md) for indexing and ranking details.
+Search also returns `memories` (id, optional topic and content) and `semantic_enabled` (true when hybrid ranking is enabled and Pititinga-1 is loaded). The saved per-category limit defaults to 20 and can be overridden with `limit` (1–100). Each memory must pass the owner's local read policy. See [memory search](memory-search.md) for indexing and ranking details.
 
 The pending-memory endpoints are owner-console review operations, not agent tools. The list first reads only each pending record's identifier and classification, checks `local_read` through the Policy Engine, and only then decrypts and returns an authorized `normal` or `sensitive` candidate. Secret memories are excluded from the list; confirm/discard re-read the classification from SQLite and evaluate `local_write` before changing state. Explicit deny policies still override the owner's default permission. A candidate that is no longer pending returns HTTP 409; successful decisions return 204 and retain the memory's provenance/state history.
 

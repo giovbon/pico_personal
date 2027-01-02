@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/giovbon/pico_personal/internal/embedding"
+	"github.com/giovbon/pico_personal/internal/testdata"
 )
 
 func TestPititingaReindexAndContextBoundary(t *testing.T) {
@@ -26,7 +27,7 @@ func TestPititingaReindexAndContextBoundary(t *testing.T) {
 	if err := db.ConfirmMemory(ctx, "one"); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := db.IndexMemories(ctx, searchModel(t, 1)); err != nil || n != 1 {
+	if n, err := db.IndexMemories(ctx, testdata.Encoder("1")); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
 	now := time.Now()

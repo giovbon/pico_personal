@@ -13,7 +13,7 @@ func benchmarkData(t testing.TB) ([][]float32, [][]float32, [][]float16.Float16,
 	t.Helper()
 	path := os.Getenv("PICO_BENCH_MODEL")
 	if path == "" {
-		t.Skip("set PICO_BENCH_MODEL to the Pititinga-1 directory or word2vec binary")
+		t.Skip("set PICO_BENCH_MODEL to the Pititinga-1 directory")
 	}
 	model, err := Load(path)
 	if err != nil {
@@ -34,7 +34,7 @@ func benchmarkData(t testing.TB) ([][]float32, [][]float32, [][]float16.Float16,
 		full = append(full, v)
 		half = append(half, h)
 	}
-	return queries, full, half, model.OwnerCutoff()
+	return queries, full, half, OwnerCutoff
 }
 
 // Both scans keep the query and accumulator at the same precision. Only the
@@ -125,10 +125,10 @@ func TestPortuguesePhrases(t *testing.T) {
 		best, score := nearest(m.Embed(pair[0]), docs, nil)
 		if best == i {
 			first++
-			if score >= m.OwnerCutoff() {
+			if score >= OwnerCutoff {
 				kept++
 			}
 		}
 	}
-	t.Logf("%d questions, correct first %d, above %.2f cutoff %d", len(pairs), first, m.OwnerCutoff(), kept)
+	t.Logf("%d questions, correct first %d, above %.2f cutoff %d", len(pairs), first, OwnerCutoff, kept)
 }
