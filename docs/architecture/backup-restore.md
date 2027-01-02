@@ -50,6 +50,38 @@ Verification checks the ZIP structure, rejects duplicate/unlisted/unsafe paths, 
 
 The command is read-only with respect to the archive and application data. It temporarily extracts only the SQLite file into a private directory for database checks; attachment blobs are streamed through the checksum calculation and are not extracted.
 
-## Restore status
+## Restore to a new directory
 
-Restore is not implemented yet. The next increment will restore only into a new, empty destination after full pre-validation, and will never overwrite an existing database or attachment directory.
+Restore the verified system archive into a new application data directory:
+
+```sh
+go run ./cmd/pico-personal backup restore \
+  --input "$HOME/Backups/pico-personal-YYYY-MM-DD-HHMMSS.zip" \
+  --directory "$HOME/Restored/pico-personal"
+```
+
+The destination must not already exist. The command verifies the archive before creating restore files, extracts into a private temporary directory next to the destination, checks every extracted file against its SHA-256 and size, then checks the restored SQLite database and exact attachment inventory again. Only after those checks does it create the new destination and publish `personal.db` and `attachments/`. Existing databases and attachment directories are never replaced. On failure, temporary files and a newly reserved destination are removed.
+
+The restored directory contains:
+
+- `personal.db` — complete SQLite database snapshot.
+- `attachments/` — all attachment blobs, retaining their original encrypted or plaintext storage representation.
+
+The restore directory and attachment directory use mode `0700`; the database and attachment blobs use mode `0600`. Restore does not run migrations, start the API or change the current PicoPersonal installation.
+
+### Reconnect the restored data
+
+The archive does **not** include the master key. Before reading sensitive/secret records or encrypted credentials, restore the exact matching master-key file separately from your secure key backup. Do not generate a new key in its place.
+
+To start the API using the restored database and attachments:
+
+```sh
+PICO_PERSONAL_DB="$HOME/Restored/pico-personal/personal.db" \
+PICO_PERSONAL_ATTACHMENTS="$HOME/Restored/pico-personal/attachments" \
+PICO_PERSONAL_KEY_FILE="$HOME/.config/pico-personal/master.key" \
+go run ./cmd/pico-personal api serve
+```
+
+Replace the key-file path with the location of the separately restored matching key. The API bearer token is not included in the archive; the API can generate a new local token if its configured token file is absent.
+
+A successful restore confirms archive integrity and database/blob consistency. It does not confirm that the separately stored master key is the correct key; verify that key securely before relying on encrypted records.
