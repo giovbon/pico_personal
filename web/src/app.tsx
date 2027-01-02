@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { JSX } from "preact";
 
-type Section = "overview" | "documents" | "tasks" | "search" | "audit";
+type Section = "overview" | "documents" | "memories" | "tasks" | "search" | "audit";
 
 type Health = {
   status: string;
@@ -66,6 +66,18 @@ type AuditEntry = {
   details?: Record<string, string>;
 };
 
+type MemoryReviewRecord = {
+  id: string;
+  type: string;
+  topic?: string;
+  content: string;
+  classification: "normal" | "sensitive";
+  agent_access: string;
+  confidence?: number;
+  created_at: string;
+  updated_at: string;
+};
+
 type AuditPage = {
   entries: AuditEntry[];
   total: number;
@@ -84,6 +96,7 @@ type APIError = Error & { status?: number };
 const NAV_ITEMS: Array<{ id: Section; label: string; glyph: string }> = [
   { id: "overview", label: "Visão geral", glyph: "◫" },
   { id: "documents", label: "Documentos", glyph: "▤" },
+  { id: "memories", label: "Memórias", glyph: "◈" },
   { id: "tasks", label: "Tarefas", glyph: "✓" },
   { id: "search", label: "Pesquisa", glyph: "⌕" },
   { id: "audit", label: "Auditoria", glyph: "◎" },
@@ -485,6 +498,14 @@ function App(): JSX.Element {
               onSearch={runSearch}
             />
           )}
+          {section === "memories" && (
+            <MemoryReviewPage
+              token={token}
+              onError={setError}
+              onUnauthorized={logout}
+              onNotice={setNotice}
+            />
+          )}
           {section === "audit" && (
             <AuditPage token={token} onError={setError} onUnauthorized={logout} />
           )}
@@ -502,6 +523,7 @@ function sectionSubtitle(section: Section): string {
   const subtitles: Record<Section, string> = {
     overview: "Uma visão clara do que está acontecendo no seu espaço pessoal.",
     documents: "Notas e documentos armazenados localmente.",
+    memories: "Revise candidatos antes de incorporá-los à memória confirmada.",
     tasks: "Acompanhe o trabalho pendente e registre novas tarefas.",
     search: "Encontre informações em documentos, tarefas e anexos.",
     audit: "Acompanhe decisões de política e operações administrativas.",
@@ -842,6 +864,124 @@ function ResultRow({ glyph, title, subtitle }: { glyph: string; title: string; s
     <div class="document-row">
       <div class="document-icon">{glyph}</div>
       <div class="document-main"><strong>{title}</strong><span>{subtitle}</span></div>
+    </div>
+  );
+}
+
+function MemoryReviewPage({
+  token,
+  onError,
+  onUnauthorized,
+  onNotice,
+}: {
+  token: string;
+  onError: (value: string) => void;
+  onUnauthorized: () => void;
+  onNotice: (value: string) => void;
+}): JSX.Element {
+  const [records, setRecords] = useState<MemoryReviewRecord[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [workingId, setWorkingId] = useState("");
+
+  const load = async () => {
+    setBusy(true);
+    onError("");
+    try {
+      const pending = await api<MemoryReviewRecord[]>(token, "/api/v1/memories/pending?limit=200");
+      setRecords(pending);
+    } catch (cause) {
+      if ((cause as APIError).status === 401) onUnauthorized();
+      else onError(cause instanceof Error ? cause.message : "Falha ao carregar memórias pendentes.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => { void load(); }, [token]);
+
+  const decide = async (record: MemoryReviewRecord, decision: "confirm" | "discard") => {
+    setWorkingId(record.id);
+    onError("");
+    try {
+      await api<void>(token, `/api/v1/memories/${encodeURIComponent(record.id)}/${decision}`, {
+        method: "POST",
+      });
+      setRecords((current) => current.filter((item) => item.id !== record.id));
+      onNotice(decision === "confirm" ? "Memória confirmada." : "Memória descartada.");
+    } catch (cause) {
+      const status = (cause as APIError).status;
+      if (status === 401) {
+        onUnauthorized();
+      } else if (status === 409) {
+        await load();
+        onNotice("A memória já foi revisada. A fila foi atualizada.");
+      } else {
+        onError(cause instanceof Error ? cause.message : "Não foi possível atualizar a memória.");
+      }
+    } finally {
+      setWorkingId("");
+    }
+  };
+
+  return (
+    <div class="page-stack">
+      <section class="panel">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">REVISÃO DO CONHECIMENTO</span>
+            <h2>Candidatos pendentes</h2>
+          </div>
+          <button class="button button-quiet" type="button" onClick={() => void load()} disabled={busy || !!workingId}>
+            Atualizar
+          </button>
+        </div>
+        <p class="memory-review-intro">
+          Confirme apenas informações que devem permanecer disponíveis como conhecimento. Descartar preserva o registro de proveniência, mas impede que ele seja usado como memória confirmada.
+        </p>
+        {busy ? <LoadingState /> : records.length === 0 ? (
+          <EmptyState title="Nenhuma memória pendente" detail="Novos candidatos aparecerão aqui para revisão." />
+        ) : (
+          <div class="memory-review-list">
+            {records.map((record) => (
+              <article class="memory-review-card" key={record.id}>
+                <div class="memory-review-header">
+                  <div>
+                    <span class="eyebrow">{record.type.replaceAll("_", " ").toUpperCase()}</span>
+                    {record.topic && <h3>{record.topic}</h3>}
+                  </div>
+                  <span class={record.classification === "sensitive" ? "status status-warn" : "status status-neutral"}>
+                    {record.classification === "sensitive" ? "Sensível" : "Normal"}
+                  </span>
+                </div>
+                <p class="memory-review-content">{record.content}</p>
+                <div class="memory-review-meta">
+                  <span>Recebida {formatDate(record.created_at)}</span>
+                  {record.confidence !== undefined && <span>Confiança {Math.round(record.confidence * 100)}%</span>}
+                  <span>{record.agent_access === "allow" ? "Disponível ao agente após confirmação" : "Acesso do agente restrito"}</span>
+                </div>
+                <div class="memory-review-actions">
+                  <button
+                    class="button button-quiet"
+                    type="button"
+                    disabled={!!workingId}
+                    onClick={() => void decide(record, "discard")}
+                  >
+                    {workingId === record.id ? "Processando..." : "Descartar"}
+                  </button>
+                  <button
+                    class="button button-primary"
+                    type="button"
+                    disabled={!!workingId}
+                    onClick={() => void decide(record, "confirm")}
+                  >
+                    {workingId === record.id ? "Processando..." : "Confirmar memória"}
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

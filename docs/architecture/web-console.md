@@ -15,6 +15,7 @@ The browser keeps the bearer token in Preact component state only. It is not wri
 The first console increment includes:
 - overview counts and recent activity;
 - system health, including SQLite schema version and aggregate capture retry state;
+- owner-facing pending-memory review for normal and sensitive candidates, with policy-protected confirm/discard actions;
 - document listing and Markdown document creation;
 - task listing, creation and completion;
 - lexical search across documents, tasks and attachment metadata;

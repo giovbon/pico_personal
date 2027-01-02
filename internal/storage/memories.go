@@ -314,6 +314,64 @@ func (db *DB) GetMemory(ctx context.Context, id string, keyring *security.Keyrin
 	return scanMemory(row, keyring)
 }
 
+// PendingMemoryReference exposes only the identifier and classification needed
+// to authorize a review before decrypting the memory payload.
+type PendingMemoryReference struct {
+	ID string
+	Classification string
+}
+
+// ListPendingMemoryReferences returns only non-secret candidates without
+// reading or decrypting their contents.
+func (db *DB) ListPendingMemoryReferences(ctx context.Context, limit int) ([]PendingMemoryReference, error) {
+	if db == nil || db.sql == nil {
+		return nil, errors.New("database is not open")
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := db.sql.QueryContext(ctx, `
+		SELECT id, classification FROM memories
+		WHERE state = 'pending' AND classification IN ('normal', 'sensitive')
+		ORDER BY created_at ASC, id ASC LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list pending memory references: %w", err)
+	}
+	defer rows.Close()
+	refs := make([]PendingMemoryReference, 0)
+	for rows.Next() {
+		var ref PendingMemoryReference
+		if err := rows.Scan(&ref.ID, &ref.Classification); err != nil {
+			return nil, fmt.Errorf("scan pending memory reference: %w", err)
+		}
+		refs = append(refs, ref)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending memory references: %w", err)
+	}
+	return refs, nil
+}
+
+// GetMemoryClassification returns only the classification, so callers can
+// evaluate policy before reading or decrypting a memory payload.
+func (db *DB) GetMemoryClassification(ctx context.Context, id string) (string, error) {
+	if db == nil || db.sql == nil {
+		return "", errors.New("database is not open")
+	}
+	var classification string
+	if err := db.sql.QueryRowContext(ctx, "SELECT classification FROM memories WHERE id = ?", id).Scan(&classification); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrMemoryNotFound
+		}
+		return "", fmt.Errorf("read memory classification: %w", err)
+	}
+	return classification, nil
+}
+
 // ListPendingMemories is intended for the authenticated owner's review queue.
 func (db *DB) ListPendingMemories(ctx context.Context, keyring *security.Keyring, limit int) ([]MemoryRecord, error) {
 	if db == nil || db.sql == nil {

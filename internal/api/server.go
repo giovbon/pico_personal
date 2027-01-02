@@ -120,6 +120,18 @@ type auditPageResponse struct {
 	Offset int `json:"offset"`
 }
 
+type memoryReviewResponse struct {
+	ID string `json:"id"`
+	Type string `json:"type"`
+	Topic string `json:"topic,omitempty"`
+	Content string `json:"content"`
+	Classification string `json:"classification"`
+	AgentAccess string `json:"agent_access"`
+	Confidence *float64 `json:"confidence,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 type healthDatabaseResponse struct {
 	Status string `json:"status"`
 	SchemaVersion int `json:"schema_version"`
@@ -176,6 +188,9 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("PUT /api/v1/tasks/{id}", s.updateTask)
 	apiMux.HandleFunc("POST /api/v1/tasks/{id}/archive", s.archiveTask)
 	apiMux.HandleFunc("GET /api/v1/search", s.search)
+	apiMux.HandleFunc("GET /api/v1/memories/pending", s.listPendingMemories)
+	apiMux.HandleFunc("POST /api/v1/memories/{id}/confirm", s.confirmMemory)
+	apiMux.HandleFunc("POST /api/v1/memories/{id}/discard", s.discardMemory)
 	apiMux.HandleFunc("GET /api/v1/audit", s.listAuditEntries)
 	apiMux.HandleFunc("GET /api/v1/daily-logs/{date}", s.getDailyLog)
 	apiMux.HandleFunc("POST /api/v1/daily-logs/{date}/entries", s.appendDailyLogEntry)
@@ -616,6 +631,84 @@ func (s *Server) archiveTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.db.ArchiveTask(r.Context(), id); err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) listPendingMemories(w http.ResponseWriter, r *http.Request) {
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 200 {
+			writeError(w, http.StatusBadRequest, "limit must be between 1 and 200")
+			return
+		}
+		limit = parsed
+	}
+
+	references, err := s.db.ListPendingMemoryReferences(r.Context(), limit)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	result := make([]memoryReviewResponse, 0, len(references))
+	for _, reference := range references {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "memory", reference.ID, reference.Classification); err != nil {
+			if errors.Is(err, errPolicyDenied) || errors.Is(err, errApprovalRequired) {
+				continue
+			}
+			writePolicyError(w, err)
+			return
+		}
+		record, err := s.db.GetMemory(r.Context(), reference.ID, s.keyring)
+		if err != nil {
+			writeStorageError(w, err)
+			return
+		}
+		// A pending record may have changed while the list was being read.
+		// Do not disclose a record whose state or classification no longer
+		// matches the metadata that was authorized above.
+		if record.State != "pending" || record.Classification != reference.Classification {
+			continue
+		}
+		result = append(result, mapMemoryReview(record))
+	}
+	if len(references) == 0 {
+		if err := s.authorize(r.Context(), policy.ActionLocalRead, "memory", "", "normal"); err != nil {
+			writePolicyError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) confirmMemory(w http.ResponseWriter, r *http.Request) {
+	s.reviewMemoryDecision(w, r, true)
+}
+
+func (s *Server) discardMemory(w http.ResponseWriter, r *http.Request) {
+	s.reviewMemoryDecision(w, r, false)
+}
+
+func (s *Server) reviewMemoryDecision(w http.ResponseWriter, r *http.Request, confirm bool) {
+	id := r.PathValue("id")
+	classification, err := s.db.GetMemoryClassification(r.Context(), id)
+	if err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	if err := s.authorize(r.Context(), policy.ActionLocalWrite, "memory", id, classification); err != nil {
+		writePolicyError(w, err)
+		return
+	}
+	if confirm {
+		err = s.db.ConfirmMemory(r.Context(), id)
+	} else {
+		err = s.db.DiscardMemory(r.Context(), id)
+	}
+	if err != nil {
 		writeStorageError(w, err)
 		return
 	}
@@ -1167,6 +1260,14 @@ func newID(prefix string) (string, error) {
 	return prefix + hex.EncodeToString(random), nil
 }
 
+func mapMemoryReview(record storage.MemoryRecord) memoryReviewResponse {
+	return memoryReviewResponse{
+		ID: record.ID, Type: record.Type, Topic: record.Topic, Content: record.Content,
+		Classification: record.Classification, AgentAccess: record.AgentAccess,
+		Confidence: record.Confidence, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
+	}
+}
+
 func mapDocument(record storage.DocumentRecord) documentResponse {
 	return documentResponse{
 		ID:record.ID, Title:record.Title, Folder:record.Folder, Content:record.Content,
@@ -1196,8 +1297,10 @@ func mapAttachment(record storage.AttachmentRecord) attachmentResponse {
 func writeStorageError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, storage.ErrDocumentNotFound), errors.Is(err, storage.ErrTaskNotFound),
-		errors.Is(err, storage.ErrAttachmentNotFound):
+		errors.Is(err, storage.ErrAttachmentNotFound), errors.Is(err, storage.ErrMemoryNotFound):
 		writeError(w, http.StatusNotFound, "record not found")
+	case errors.Is(err, storage.ErrMemoryNotPending):
+		writeError(w, http.StatusConflict, "memory is no longer pending")
 	case errors.Is(err, storage.ErrDailyLogEntryConflict):
 		writeError(w, http.StatusConflict, "daily log entry ID belongs to another date")
 	case errors.Is(err, storage.ErrEmptySearchQuery):
