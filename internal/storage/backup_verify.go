@@ -313,7 +313,7 @@ func verifySystemBackupDatabase(ctx context.Context, databasePath string, manife
 	if err := db.QueryRowContext(ctx,
 		"SELECT COALESCE(MAX(version), 0), COUNT(*) FROM schema_migrations",
 	).Scan(&schemaVersion, &appliedMigrations); err != nil {
-		return fmt.Errorf("read restored database migration state: %w", err)
+		return fmt.Errorf("read backup SQLite migration state: %w", err)
 	}
 	if schemaVersion != manifest.SchemaVersion || appliedMigrations != manifest.AppliedMigrations {
 		return errors.New("backup manifest schema metadata does not match its SQLite snapshot")
