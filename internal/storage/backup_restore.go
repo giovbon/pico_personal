@@ -3,9 +3,9 @@ package storage
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,17 +94,25 @@ func RestoreSystemBackup(ctx context.Context, archivePath, destination string) (
 	if err != nil {
 		return SystemBackupRestoreSummary{}, err
 	}
-	if len(zipFiles) != len(expectedFiles)+1 ||
+	if len(zipFiles) < 2 || len(zipFiles) > maxSystemBackupEntries ||
+		len(zipFiles) != len(expectedFiles)+1 ||
 		manifest.SchemaVersion != verified.SchemaVersion ||
 		manifest.AppliedMigrations != verified.AppliedMigrations ||
+		!manifest.CreatedAt.Equal(verified.CreatedAt) ||
 		len(manifest.Attachments) != verified.Attachments {
 		return SystemBackupRestoreSummary{}, errors.New("backup archive changed after verification")
 	}
+	var totalUncompressed uint64
 	for name, expected := range expectedFiles {
 		file, exists := zipFiles[name]
 		if !exists || expected.SizeBytes < 0 || uint64(expected.SizeBytes) != file.UncompressedSize64 {
 			return SystemBackupRestoreSummary{}, fmt.Errorf("backup entry %q changed after verification", name)
 		}
+		if file.UncompressedSize64 > maxSystemBackupEntryBytes ||
+			totalUncompressed > maxSystemBackupTotalBytes-file.UncompressedSize64 {
+			return SystemBackupRestoreSummary{}, errors.New("backup archive changed to exceed restore size limits")
+		}
+		totalUncompressed += file.UncompressedSize64
 	}
 
 	absoluteDestination, err := filepath.Abs(destination)
